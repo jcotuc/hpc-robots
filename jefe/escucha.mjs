@@ -5,7 +5,7 @@
  * Tarea "HPC Jefe Telegram" (programar-escucha.cmd): arranca al iniciar sesión y se revive sola cada 5 min si se cayó.
  *   node --env-file=.env escucha.mjs
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { telegramListo, procesarMensajes, marcarEscuchaViva, iaLista } from './telegram.mjs'
 import { contextoTelegram, log, corto } from './contexto-telegram.mjs'
 import { procesarCola, calentar, precargar } from './cerebro.mjs'   // el cerebro corre AQUÍ: sin arrancar procesos ni recargar el catálogo
@@ -25,9 +25,15 @@ function despertarCerebro() {
 }
 
 if (iaLista()) precargar()   // catálogo en memoria una sola vez (~3 s)
+// Se reinicia sola si cambia su código (git pull): la tarea de cada 5 min la vuelve a levantar con lo nuevo
+const CODIGO = ['escucha.mjs', 'telegram.mjs', 'cerebro.mjs', 'conocimiento.mjs', 'versiones.mjs', 'contexto-telegram.mjs', 'cshp.mjs', '../shared/version.mjs']
+const firma = () => CODIGO.map((f) => { try { return statSync(f).mtimeMs } catch { return 0 } }).join('|')
+const FIRMA = firma()
+
 log('TELEGRAM escucha encendida')
 let fallas = 0
 while (Date.now() < HASTA) {
+  if (firma() !== FIRMA) { log('TELEGRAM escucha: cambió el código, me reinicio para usar lo nuevo'); process.exit(0) }
   marcarEscuchaViva()
   const ok = await procesarMensajes(contextoTelegram(), 25).catch((e) => { log(`Telegram escucha: ${corto(e, 150)}`); return false })
   despertarCerebro()
