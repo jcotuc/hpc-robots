@@ -204,7 +204,7 @@ async function mensaje(m, est, ctx) {
     if (!iaLista()) return enviar('🔎 Para investigar necesito la IA local (OLLAMA_MODEL en el .env).')
     const que = texto.replace(/^\/investiga\s*/i, '').trim()
     if (!que) return enviar('🔎 ¿Qué investigo? Ej.: <code>/investiga LLM21-322408</code> o <code>/investiga por qué falló citas hoy</code>')
-    return aCerebro('investiga', que, '🔎 <i>Investigando…</i>\n<i>Bandeja · eventos · logs · CSHP (solo lectura, no toco nada)</i>')
+    return aCerebro('investiga', que, '🔎 <i>Investigando…</i>\n<i>Bandeja · eventos · logs · CSHP (solo lectura, no toco nada)</i>', { modo: est.modo || 'rapido' })
   }
   if (est.libre && !texto.startsWith('/')) {
     return aCerebro('chat', texto, '🧠 <i>pensando…</i>', { modo: est.modo || 'rapido' })

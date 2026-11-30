@@ -7,7 +7,11 @@
  *   node --env-file=.env cerebro.mjs           procesa la cola
  *   node --env-file=.env cerebro.mjs --probar "pregunta"   prueba la IA sin Telegram
  * .env: OLLAMA_MODEL=qwen2.5:3b   OLLAMA_URL=http://127.0.0.1:11434 (opcional)
+ *       OLLAMA_MODEL_RAPIDO (chat normal, por defecto qwen2.5:3b) · OLLAMA_MODEL_CHAT (modo /profundo, p. ej. qwen2.5:7b)
+ * Lo normal es que corra DENTRO de escucha.mjs (siempre encendido: catálogo ya cargado, sin arrancar procesos).
  */
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { readdirSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync, appendFileSync, statSync } from 'node:fs'
 import { enviar, editar, accion, mdAHtml, h, textoPropuestaRegla, telegramListo } from './telegram.mjs'
 import { buscarProductos, buscarNotas, buscarDocs, ficha, leerHistorial, guardarTurno, infoCatalogo } from './conocimiento.mjs'
@@ -15,6 +19,8 @@ import { abrirCSHP, leerLlamada, cerrarCSHP } from './cshp.mjs'   // SOLO LECTUR
 
 const E = process.env
 const MODELO = (E.OLLAMA_MODEL || '').trim()
+const MODELO_RAPIDO = (E.OLLAMA_MODEL_RAPIDO || 'qwen2.5:3b').trim()   // chat normal: SIEMPRE el modelo chico (en CPU el de 7B tarda 1–3 min)
+const CTX = 4096   // siempre el mismo tamaño: si cambia entre preguntas, Ollama recarga el modelo (5–15 s perdidos)
 const OLLAMA = (E.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '')
 const KK = { url: (E.KKZO_URL || '').replace(/\/$/, ''), key: E.KKZO_SERVICE_ROLE_KEY || '' }
 const CC = { url: (E.CONSUMOS_URL || '').replace(/\/$/, ''), key: E.CONSUMOS_SERVICE_ROLE_KEY || '' }
@@ -32,19 +38,25 @@ async function q(db, path) {
 }
 
 /* ── Ollama ── */
-async function pensar(sistema, usuario, json = false, { modelo = MODELO, historia = [], ctx = 4096, max = 500, alEscribir = null } = {}) {
+async function pensar(sistema, usuario, json = false, { modelo = MODELO_RAPIDO, historia = [], ctx = CTX, max = 500, alEscribir = null } = {}) {
   const t0 = Date.now(), vivo = Boolean(alEscribir)
   const r = await fetch(`${OLLAMA}/api/chat`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(300000),
-    // keep_alive 20 min: el modelo se queda cargado mientras platicas (cargarlo cuesta 5–15 s cada vez)
-    body: JSON.stringify({ model: modelo, stream: vivo, keep_alive: '20m', ...(json ? { format: 'json' } : {}),
+    // keep_alive 60 min: el modelo se queda cargado mientras platicas (cargarlo cuesta 5–15 s cada vez)
+    body: JSON.stringify({ model: modelo, stream: vivo, keep_alive: '60m', ...(json ? { format: 'json' } : {}),
       options: { temperature: 0.2, num_ctx: ctx, num_predict: max },
       messages: [{ role: 'system', content: sistema }, ...historia, { role: 'user', content: usuario }] }),
   })
-  if (!r.ok) throw new Error(`Ollama HTTP ${r.status}: ${(await r.text()).slice(0, 150)}`)
-  if (!vivo) { const j = await r.json(); log(`   IA ${modelo}: ${((Date.now() - t0) / 1000).toFixed(0)} s`); return j.message?.content || '' }
+  if (!r.ok) {
+    const err = (await r.text()).slice(0, 150)
+    if (r.status === 404 && MODELO && modelo !== MODELO) { log(`   ${modelo} no está instalado (ollama pull ${modelo}); uso ${MODELO}`); return pensar(sistema, usuario, json, { modelo: MODELO, historia, ctx, max, alEscribir }) }
+    throw new Error(`Ollama HTTP ${r.status}: ${err}`)
+  }
+  // cuánto tardó LEYENDO (contexto) vs ESCRIBIENDO: para saber qué recortar
+  const medir = (j) => j.prompt_eval_count != null ? ` · leyó ${j.prompt_eval_count} tokens en ${((j.prompt_eval_duration || 0) / 1e9).toFixed(0)} s, escribió ${j.eval_count} en ${((j.eval_duration || 0) / 1e9).toFixed(0)} s` : ''
+  if (!vivo) { const j = await r.json(); log(`   IA ${modelo}: ${((Date.now() - t0) / 1000).toFixed(0)} s${medir(j)}`); return j.message?.content || '' }
   // streaming: se va mostrando en Telegram mientras escribe
-  let texto = '', resto = '', primera = 0
+  let texto = '', resto = '', primera = 0, fin = {}
   const dec = new TextDecoder()
   for await (const trozo of r.body) {
     resto += dec.decode(trozo, { stream: true })
@@ -53,11 +65,18 @@ async function pensar(sistema, usuario, json = false, { modelo = MODELO, histori
       if (!l.trim()) continue
       const j = JSON.parse(l)
       if (j.message?.content) { texto += j.message.content; if (!primera) primera = Date.now(); alEscribir(texto) }
+      if (j.done) fin = j
     }
   }
-  log(`   IA ${modelo}: primera palabra ${primera ? ((primera - t0) / 1000).toFixed(0) : '?'} s · total ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+  log(`   IA ${modelo}: primera palabra ${primera ? ((primera - t0) / 1000).toFixed(0) : '?'} s · total ${((Date.now() - t0) / 1000).toFixed(0)} s${medir(fin)}`)
   return texto
 }
+/* Deja el modelo chico cargado en memoria (escucha.mjs lo llama en modo libre): la 1ª respuesta no paga los 5–15 s de carga */
+export async function calentar(modelo = MODELO_RAPIDO) {
+  try { await fetch(`${OLLAMA}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(90000),
+    body: JSON.stringify({ model: modelo, keep_alive: '60m', options: { num_ctx: CTX } }) }) } catch {}
+}
+export const precargar = () => infoCatalogo()   // índice del catálogo (~3 s) una sola vez por proceso
 
 /* ── Contexto compacto (la IA local tiene poca memoria de trabajo: solo lo esencial) ── */
 async function contexto() {
@@ -137,7 +156,7 @@ REGLAS:
 - Si comparas, haz una lista corta con la diferencia clave de cada uno.
 - Las NOTAS DE JOSHUA son verdad y tienen prioridad sobre todo lo demás.
 - Si las fichas no tienen nada que ver con la pregunta, di que no encontraste ese producto y pide más detalles (marca, potencia, uso).
-- Máximo 12 líneas.`
+- Máximo 8 líneas. Ve directo al grano: primero la respuesta, después el detalle.`
 const esSeguimiento = (t) => palabrasCortas(t) <= 6 || /\b(ese|esa|eso|esos|esas|el primero|el segundo|el tercero|el otro|cual de|y el|y la|tambien|comparalos|compara)\b/i.test(t.normalize('NFD').replace(/[̀-ͯ]/g, ''))
 const palabrasCortas = (t) => String(t).trim().split(/\s+/).length
 const sobreRobots = (t) => /robot|alerta|digitador|citas|guias|correo|garantias|jefe|pendiente|cshp|llamada|bandeja|caido|error/i.test(t.normalize('NFD').replace(/[̀-ͯ]/g, ''))
@@ -157,7 +176,7 @@ function respuestaRapida(texto, hist) {
   return { p, lineas, faltan: datos.filter(([, re, n]) => !lineas.some((l) => (re || new RegExp(n, 'i')).test(l.split(':')[0]))).map(([, , n]) => n) }
 }
 
-async function chatLibre(texto, { modelo = MODELO_CHAT, alEscribir = null } = {}) {
+async function chatLibre(texto, { modelo = MODELO_RAPIDO, alEscribir = null, alEncontrar = null } = {}) {
   const hist = leerHistorial()
   const rapida = respuestaRapida(texto, hist)
   if (rapida) {
@@ -167,18 +186,20 @@ async function chatLibre(texto, { modelo = MODELO_CHAT, alEscribir = null } = {}
     return { resp, usados: [p], notas: [], rapida: true }
   }
   // productos: lo que encuentra el buscador + (si es seguimiento) los de la plática anterior
-  let productos = buscarProductos(texto, 4)
+  let productos = buscarProductos(texto, 3)
   const previos = hist.length && esSeguimiento(texto) ? hist[hist.length - 1].codigos.slice(0, 2).flatMap((c) => buscarProductos(c, 1)) : []
-  productos = [...previos, ...productos.filter((p) => !previos.some((x) => x.codigo === p.codigo))].slice(0, 5)
+  productos = [...previos, ...productos.filter((p) => !previos.some((x) => x.codigo === p.codigo))].slice(0, 3)   // 3 fichas: cada ficha extra son ~10 s de lectura en CPU
+  alEncontrar?.(productos)
   const notas = buscarNotas(texto, 3)
   const partes = []
   if (notas.length) partes.push('NOTAS DE JOSHUA (son verdad):\n' + notas.map((n) => `- ${n.texto}`).join('\n'))
   if (productos.length) partes.push('FICHAS DEL CATÁLOGO TRUPER:\n' + productos.map((p) => ficha(p, true)).join('\n'))
   const docs = sobreRobots(texto) || !productos.length ? buscarDocs(texto, 2) : []   // documentación solo si hace falta (menos texto = más rápido)
-  if (docs.length) partes.push('DOCUMENTACIÓN DE LOS ROBOTS:\n' + docs.map((d) => `[${d.nombre}]\n${d.texto}`).join('\n'))
+  if (docs.length) partes.push('DOCUMENTACIÓN DE LOS ROBOTS:\n' + docs.map((d) => `[${d.nombre}]\n${d.texto.slice(0, 500)}`).join('\n'))
   if (sobreRobots(texto)) partes.push('DATOS DE LOS ROBOTS:\n' + await contexto())
-  const historia = hist.slice(-2).flatMap((t) => [{ role: 'user', content: t.pregunta }, { role: 'assistant', content: t.respuesta.slice(0, 400) }])
-  const resp = (await pensar(SISTEMA_CHAT, `${partes.join('\n\n')}\n\nPREGUNTA DE JOSHUA: ${texto}`, false, { modelo, historia, ctx: 4096, max: 400, alEscribir })).trim()
+  // historial corto: 2 turnos solo si parece seguimiento (¿y esa cuánto pesa?), si no 1
+  const historia = hist.slice(esSeguimiento(texto) ? -2 : -1).flatMap((t) => [{ role: 'user', content: t.pregunta }, { role: 'assistant', content: t.respuesta.slice(0, 300) }])
+  const resp = (await pensar(SISTEMA_CHAT, `${partes.join('\n\n')}\n\nPREGUNTA DE JOSHUA: ${texto}`, false, { modelo, historia, max: 300, alEscribir })).trim()
   const usados = productos.filter((p) => resp.includes(p.codigo) || resp.toLowerCase().includes(p.clave.toLowerCase())).slice(0, 4)
   guardarTurno(texto, resp, (usados.length ? usados : productos.slice(0, 2)).map((p) => p.codigo))
   return { resp, usados, notas }
@@ -193,7 +214,7 @@ function colaLog(robot, n = 40) {
   if (!f || Date.now() - statSync(`${dir}/${f}`).mtimeMs > 24 * 3600e3) return ''   // log viejo = el robot ya corre en otra PC
   return readFileSync(`${dir}/${f}`, 'utf8').split(/\r?\n/).filter(Boolean).slice(-n).join('\n')
 }
-async function investigar(texto) {
+async function investigar(texto, modelo = MODELO_RAPIDO) {
   const t = texto.toLowerCase(), partes = [], fuentes = new Set()
   const llamadas = [...new Set((texto.match(/\bLL[SM]\d*-\d+\b/gi) || []).map((x) => x.toUpperCase()))].slice(0, 2)
   if (llamadas.length) {
@@ -257,18 +278,18 @@ async function investigar(texto) {
   if (docs.length) partes.push('DOCUMENTACIÓN:\n' + docs.map((d) => `[${d.nombre}]\n${d.texto}`).join('\n'))
   if (!llamadas.length && !robots.length) return { resp: 'Dime qué investigo: un número de llamada (LLM21-…, LLS21-…) o un robot (digitadores, citas, guías, correos, garantías…).', fuentes: [] }
   const resp = (await pensar(SISTEMA_CHAT + '\nAhora estás INVESTIGANDO. Si hay HECHOS CALCULADOS y una CONCLUSIÓN, tu respuesta se basa en ellos: di qué pasó (quién, cuándo, qué status), por qué (la conclusión) y qué hacer. Menciona usuarios, horas y status concretos. NO des consejos genéricos (revisar logs, comunicarse con el equipo) si los datos ya dicen la causa.',
-    `${partes.join('\n\n')}\n\nPEDIDO DE JOSHUA: ${texto}`, false, { modelo: MODELO_CHAT, ctx: 8192, max: 700 })).trim()
+    `${partes.join('\n\n').slice(0, 9000)}\n\nPEDIDO DE JOSHUA: ${texto}`, false, { modelo, max: 500 })).trim()
   guardarTurno(texto, resp, [])
   return { resp, fuentes: [...fuentes] }
 }
 
 /* ── Responder editando el aviso "pensando…" (si no se puede, manda mensaje nuevo) ── */
-let ITEM = null
+let ITEM = null, CABEZA = ''   // CABEZA: lo que ya se encontró (fichas), se queda arriba mientras la IA escribe
 async function responder(texto, botones = null) {
   if (ITEM?.msg) { try { return await editar(ITEM.msg, texto, botones) } catch {} }
   return enviar(texto, botones)
 }
-async function avance(texto) { if (ITEM?.msg) await editar(ITEM.msg, texto).catch(() => {}) }
+async function avance(texto) { if (ITEM?.msg) await editar(ITEM.msg, CABEZA + texto).catch(() => {}) }
 /* "escribiendo…" en Telegram mientras la IA piensa, y el aviso cuenta los segundos */
 async function conEscribiendo(etiqueta, fn, yaEscribe = () => false) {
   const t0 = Date.now()
@@ -297,23 +318,30 @@ function sugerir(texto, productos) {
 }
 
 async function procesar(item) {
-  ITEM = item
+  ITEM = item; CABEZA = ''
+  const modeloItem = item.modo === 'profundo' ? MODELO_CHAT : MODELO_RAPIDO
   if (item.tipo === 'investiga') {
-    const { resp, fuentes } = await conEscribiendo('🔎 <i>Investigando… (CSHP solo lectura)</i>', () => investigar(item.texto))
+    const { resp, fuentes } = await conEscribiendo('🔎 <i>Investigando… (CSHP solo lectura)</i>', () => investigar(item.texto, modeloItem))
     const sug = /LL[SM]\d*-\d+/i.test(item.texto) ? ['¿Qué hago ahora?', 'Investiga el robot de digitadores'] : ['¿Qué hago ahora?']
     return responder(`🔎 <b>Investigación</b>\n${mdAHtml(resp)}${fuentes.length ? `\n\n<i>Fuentes: ${h(fuentes.join(' · '))}. No modifiqué nada.</i>` : ''}`, botonesDe(item.texto, sug))
   }
   if (item.tipo === 'chat') {
     await avance('🔎 <i>Buscando en el catálogo y en lo que sé…</i>')
-    const modelo = item.modo === 'profundo' ? MODELO_CHAT : MODELO
+    const modelo = modeloItem
     // texto en vivo: se edita el mensaje cada ~1.5 s mientras la IA escribe
     let ultimo = 0, escribiendo = false
     const alEscribir = (parcial) => {
       escribiendo = true
-      if (Date.now() - ultimo < 1500) return
+      if (Date.now() - ultimo < 1000) return
       ultimo = Date.now(); avance(`${h(parcial)} ▌`)
     }
-    const { resp, usados, notas } = await conEscribiendo('🧠 <i>Pensando…</i>', () => chatLibre(item.texto, { modelo, alEscribir }), () => escribiendo)
+    const { resp, usados, notas } = await conEscribiendo('🧠 <i>Pensando…</i>', () => chatLibre(item.texto, { modelo, alEscribir, alEncontrar: (ps) => {
+      // al instante: lo que encontró en el catálogo (la IA sigue escribiendo abajo)
+      if (!ps.length) return
+      CABEZA = '📦 <b>Encontré:</b>\n' + ps.map((p) => `• <b>${h(p.clave)}</b> [${h(p.codigo)}] — ${h(corto(p.nombre, 60))}`).join('\n') + '\n\n'
+      avance('🧠 <i>Pensando…</i>')
+    } }), () => escribiendo)
+    CABEZA = ''
     const pie = [usados.length ? '📦 ' + usados.map((p) => `<a href="${h(p.pagina)}">${h(p.clave)}</a>`).join(' · ') : '', notas.length ? `🧠 usé ${notas.length} nota(s) tuya(s)` : ''].filter(Boolean).join('\n')
     return responder(`${mdAHtml(resp)}${pie ? `\n\n<i>${pie}</i>` : ''}`, botonesDe(item.texto, sugerir(item.texto, usados), usados))
   }
@@ -335,6 +363,38 @@ async function procesar(item) {
   return responder(resp ? `🧠 ${mdAHtml(resp)}` : '🧠 Lo pensé, pero no tengo datos para contestarte eso.', resp ? botonesDe(item.texto, []) : null)
 }
 
+/* Procesa la cola. Corre dentro de escucha.mjs (rápido: catálogo y modelo ya cargados) o sola con la tarea de cada 2 min (respaldo) */
+let OCUPADO = false
+export async function procesarCola() {
+  if (OCUPADO || !existsSync('cerebro/cola')) return
+  const pendientes = () => readdirSync('cerebro/cola').filter((f) => f.endsWith('.json')).sort()
+  if (!pendientes().length) return
+  if (!MODELO_RAPIDO || !telegramListo()) { log('Hay cola pero falta la IA o Telegram en .env'); return }
+  // un solo cerebro a la vez (escucha.mjs o la tarea de respaldo)
+  const LOCK = 'cerebro/.pensando'
+  try { if (Date.now() - statSync(LOCK).mtimeMs < 10 * 60000) return } catch {}
+  OCUPADO = true; writeFileSync(LOCK, String(process.pid))
+  try {
+    for (let vuelta = 0; vuelta < 10; vuelta++) {   // re-lee la cola: lo que escribas mientras piensa se contesta en seguida
+      const f = pendientes()[0]; if (!f) break
+      writeFileSync(LOCK, String(process.pid))
+      const ruta = `cerebro/cola/${f}`
+      let item; try { item = JSON.parse(readFileSync(ruta, 'utf8')) } catch { try { unlinkSync(ruta) } catch {} ; continue }
+      log(`PIENSA ${item.tipo}${item.modo ? ` (${item.modo})` : ''}: ${corto(item.texto, 120)}`)
+      try {
+        await procesar(item)
+        unlinkSync(ruta)
+      } catch (e) {
+        log(`   ERROR ${corto(e, 200)}`)
+        const viejo = Date.now() - new Date(item.creado).getTime() > 15 * 60000
+        if (/ECONNREFUSED|fetch failed/i.test(String(e?.cause || e)) && !viejo) break   // Ollama apagado: se reintenta luego
+        await enviar(`😵 No pude pensar en:\n<i>${h(corto(item.texto, 150))}</i>\n<code>${h(corto(e?.cause?.code || e, 100))}</code>${/ECONNREFUSED|fetch failed/i.test(String(e?.cause || e)) ? '\n\nMi IA local (Ollama) parece apagada en la PC del Jefe.' : ''}`).catch(() => {})
+        try { unlinkSync(ruta) } catch {}
+      }
+    }
+  } finally { OCUPADO = false; try { unlinkSync(LOCK) } catch {} }
+}
+
 async function main() {
   if (process.argv.includes('--investiga')) {   // node --env-file=.env cerebro.mjs --investiga "qué pasó con LLM21-322408"
     const { resp, fuentes } = await investigar(process.argv.slice(process.argv.indexOf('--investiga') + 1).join(' '))
@@ -354,30 +414,12 @@ async function main() {
     console.log(await pensar(SISTEMA, `DATOS ACTUALES:\n${await contexto()}\n\nPREGUNTA: ${p}`))
     return
   }
-  if (!existsSync('cerebro/cola')) return
-  const items = readdirSync('cerebro/cola').filter((f) => f.endsWith('.json')).sort()
-  if (!items.length) return
-  if (!MODELO || !telegramListo()) { log('Hay cola pero falta OLLAMA_MODEL o Telegram en .env'); return }
-  // un solo cerebro a la vez (lo despiertan escucha.mjs y su tarea de cada 2 min)
-  const LOCK = 'cerebro/.pensando'
-  try { if (Date.now() - statSync(LOCK).mtimeMs < 10 * 60000) return } catch {}
-  writeFileSync(LOCK, String(process.pid))
-  process.on('exit', () => { try { unlinkSync(LOCK) } catch {} })
-  for (const f of items.slice(0, 3)) {   // máx. 3 por vuelta (cada respuesta tarda)
-    const ruta = `cerebro/cola/${f}`, item = JSON.parse(readFileSync(ruta, 'utf8'))
-    log(`PIENSA ${item.tipo}: ${corto(item.texto, 120)}`)
-    try {
-      await procesar(item)
-      unlinkSync(ruta)
-    } catch (e) {
-      log(`   ERROR ${corto(e, 200)}`)
-      const viejo = Date.now() - new Date(item.creado).getTime() > 15 * 60000
-      if (/ECONNREFUSED|fetch failed/i.test(String(e?.cause || e)) && !viejo) continue   // Ollama apagado: se reintenta
-      await enviar(`😵 No pude pensar en:\n<i>${h(corto(item.texto, 150))}</i>\n<code>${h(corto(e?.cause?.code || e, 100))}</code>${/ECONNREFUSED|fetch failed/i.test(String(e?.cause || e)) ? '\n\nMi IA local (Ollama) parece apagada en la PC del Jefe.' : ''}`).catch(() => {})
-      try { unlinkSync(ruta) } catch {}
-    }
-  }
+  await procesarCola()
 }
 
-setTimeout(() => { log('ERROR cerebro pasó de 9 min: se cerró'); process.exit(3) }, 9 * 60000).unref()
-main().catch((e) => { log(`ERROR ${corto(e)}`); process.exitCode = 1 }).finally(() => process.exit(process.exitCode ?? 0))
+// solo cuando se corre directo (node cerebro.mjs); si lo importa escucha.mjs, no arranca nada
+const DIRECTO = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (DIRECTO) {
+  setTimeout(() => { log('ERROR cerebro pasó de 9 min: se cerró'); process.exit(3) }, 9 * 60000).unref()
+  main().catch((e) => { log(`ERROR ${corto(e)}`); process.exitCode = 1 }).finally(() => process.exit(process.exitCode ?? 0))
+}
