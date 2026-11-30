@@ -9,6 +9,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs'
 import { aprender, listarNotas, olvidarNota, borrarHistorial, buscarProductos } from './conocimiento.mjs'
+import { estadoVersion, actualizarOrigen, versionRepo } from './versiones.mjs'
 
 /* ── IA local (Ollama): lo que el Jefe no entiende lo deja en cola; cerebro.mjs (tarea aparte) lo piensa y contesta ── */
 export const iaLista = () => Boolean((process.env.OLLAMA_MODEL || '').trim())
@@ -211,6 +212,7 @@ async function mensaje(m, est, ctx) {
   }
   // reglas
   if (cmd === '/reglas' || /^(mis )?reglas\b/.test(t)) return listarReglas(ctx)
+  if (cmd === '/salud' || /^(salud|versiones?|que version)\b/.test(t)) return enviar(await textoSalud(ctx))
   if (/^\/?regla\b/.test(t) || /→|->|=>/.test(texto) || (/^(cuando|si)\s/.test(t) && /(causa|hacer|nivel)\s*[:=]/.test(t))) return proponerRegla(texto, est, ctx)
   // instrucciones en lenguaje libre ("no me avises de…", "avísame si…", "ignora…", "que sea crítico…") → regla
   if (/no me avis|avisame|ignora|silencia|que sea critic|ponle (nivel|prioridad)|subele|bajale|no quiero (ver|que me)|cuando pase/.test(t)) {
@@ -244,7 +246,37 @@ function textoAyuda() {
     '📏 <b>Enséñame una regla</b>', '<code>cuando [qué pasa] → causa: … → hacer: … → nivel: crítico | atención | ignorar</code>', 'Ejemplos:',
     '• <i>cuando el error diga "Outlook" → causa: Outlook cerrado → hacer: abrir Outlook en la PC de correos → nivel: atención</i>',
     '• <i>cuando digitadores de El Rancho diga "Técnico no identificado" → nivel: ignorar</i>',
-    'Te repito lo que entendí y la pruebo con las alertas del último mes antes de guardarla.', '', '📋 <b>reglas</b> — ver y borrar las que me enseñaste'].join('\n')
+    'Te repito lo que entendí y la pruebo con las alertas del último mes antes de guardarla.', '', '📋 <b>reglas</b> — ver y borrar las que me enseñaste', '🩺 <b>/salud</b> — cada robot, su PC y si tiene el código al día'].join('\n')
+}
+
+/* /salud: cada robot en qué PC corre, cuándo reportó y si su código está al día */
+async function textoSalud(ctx) {
+  const filas = (await ctx.q(ctx.KK, 'robot_status?select=robot,pc,centro,estado,version,last_seen').catch(() => [])).filter((f) => f.robot !== 'jefe')
+  if (!filas.length) return '🤷 No tengo reportes de los robots.'
+  actualizarOrigen()
+  const grupos = new Map()
+  for (const f of filas) {
+    const pc = String(f.pc).split(' · ')[0], k = `${f.robot}|${pc}`
+    const g = grupos.get(k) || { robot: f.robot, pc, centros: new Set(), ultimo: f }
+    if (f.centro) g.centros.add(f.centro)
+    if (new Date(f.last_seen) > new Date(g.ultimo.last_seen)) g.ultimo = f
+    grupos.set(k, g)
+  }
+  const dias = (d) => (Date.now() - new Date(d).getTime()) / 86400e3
+  const L = ['🩺 <b>Salud del ecosistema</b>', LINEA], atrasadas = new Set(), viejas = []
+  for (const g of [...grupos.values()].sort((a, b) => a.robot.localeCompare(b.robot) || a.pc.localeCompare(b.pc))) {
+    if (dias(g.ultimo.last_seen) > 7) { viejas.push(`${ctx.NOMBRES[g.robot] || g.robot} · ${g.pc}`); continue }   // fila vieja (PC que ya no lo corre)
+    const v = estadoVersion(g.robot, g.ultimo.version)
+    const mudo = (Date.now() - new Date(g.ultimo.last_seen).getTime()) / 60000 > 30
+    if (v.ok === false) atrasadas.add(g.pc)
+    L.push(`${v.ok === false ? '⚠️' : mudo ? '⚪' : v.ok ? '✅' : '❔'} <b>${h(ctx.NOMBRES[g.robot] || g.robot)}</b> · ${h(g.pc)}${g.centros.size > 1 ? ` · ${g.centros.size} centros` : g.centros.size ? ` · ${h([...g.centros][0])}` : ''} <i>(${hace(g.ultimo.last_seen)})</i>`)
+    if (v.ok !== true) L.push(`    <i>${h(v.texto)}</i>`)
+  }
+  L.push('', `📌 Versión de esta PC: <code>${h(versionRepo() || '?')}</code>`)
+  if (atrasadas.size) L.push(`⚠️ PCs con código viejo: <b>${h([...atrasadas].join(', '))}</b>`, 'En cada una: <code>cd C:\\Users\\&lt;usuario&gt;\\source\\repos\\hpc-robots</code> y <code>git pull</code>')
+  else L.push('✅ Todas las PCs que reportan están al día.')
+  if (viejas.length) L.push('', `🧹 Filas viejas (más de 7 días sin reportar): ${h(viejas.join(' · '))}`)
+  return L.join('\n')
 }
 
 async function textoEstado(ctx, e = {}, corto = false) {

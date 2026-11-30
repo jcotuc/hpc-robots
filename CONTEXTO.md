@@ -106,3 +106,9 @@ Robot nuevo = `correr.cmd` + `correr-oculto.vbs` + `programar-tarea` que use el 
 - Chat libre (PRUEBA, `/libre` en Telegram): `jefe\conocimiento.mjs` busca (BM25, sin internet) en el catálogo Truper, en la documentación de todos los robots (CONTEXTO.md + README.md) y en las notas de Joshua (`/aprende`); la IA local (`OLLAMA_MODEL_CHAT`, p. ej. qwen2.5:7b) responde solo con eso. `/investiga <llamada o robot>`: Bandeja + eventos + logs de esta PC + CSHP con `jefe\cshp.mjs` (SOLO LECTURA). El modelo NO se re-entrena: aprende por notas, reglas y ✅/❌.
 - IA LOCAL (sin internet): `jefe\cerebro.mjs` + Ollama en la PC del Jefe (`OLLAMA_MODEL` en `.env`, vacío = sin IA). Lo que el Jefe no entiende lo deja en `jefe\cerebro\cola\`; la tarea "HPC Jefe Cerebro" (cada 2 min, `programar-cerebro.cmd`) lo piensa con contexto compacto y contesta por Telegram; si es una instrucción la convierte en regla y Joshua la confirma (botón `ri+`). La IA nunca guarda nada sola. Los robots no dependen de la IA (solo el Jefe).
 - Auditoría LLM a Logística: ya no abre una alerta por llamada; va al resumen. Solo `llm:robot_regla` (el ROBOT pasó sin regla) es crítica.
+
+## Versiones y salud (fase 0, 30-nov-2026)
+- `shared/version.mjs` lee el commit de git de la PC (sin abrir git). `shared/monitor.mjs` lo manda en `robot_status.version` y borra `logs\*.log` de más de 30 días (una vez al día).
+- `jefe/versiones.mjs` compara esa versión contra el último commit que tocó la carpeta del robot o `shared/` en origin/main (git fetch 1×hora, sin pedir contraseña).
+- El Jefe abre un hallazgo **media** `version:<robot>|<pc>` si una PC corre código viejo (va al resumen, no es crítico). Kardex (Python) y garantías no reportan versión.
+- Telegram `/salud`: cada robot, su PC, último reporte y si está al día; lista filas viejas (+7 días) para limpiar.

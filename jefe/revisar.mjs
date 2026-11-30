@@ -14,6 +14,7 @@ import { investigar, recordar } from './investigar.mjs'
 import { contextoTelegram } from './contexto-telegram.mjs'
 import { telegramListo, alertaCritica, quizasResumen, procesarMensajes, escuchaViva, cargarReglas, reglaAplica } from './telegram.mjs'
 import { salirSiKardex } from '../shared/kardex-pausa.mjs'
+import { estadoVersion, actualizarOrigen } from './versiones.mjs'
 await salirSiKardex('jefe')   // pausa mientras Kardex actualiza inventario en esta PC
 
 const E = process.env, args = process.argv.slice(2)
@@ -121,6 +122,20 @@ async function revisarRobots() {
     else if (s.estado === 'error')
       out.push({ clave: `error:${s.robot}|${s.pc}`, robot: s.robot, pc: s.pc, centro: s.centro, severidad: 'alta',
         titulo: `${n} terminó con error`, detalle: corto(s.ultimo_error || s.detalle, 500) })
+  }
+  // ── PCs con código viejo (la causa repetida de "pasa a Logística sin la regla", "ElRancho", etc.) ──
+  actualizarOrigen()
+  const porPC = new Map()
+  for (const s of filas.filter((f) => f.robot !== 'jefe' && !MANUALES.includes(f.robot) && Date.now() - new Date(f.last_seen).getTime() < 24 * 3600e3)) {
+    const k = `${s.robot}|${String(s.pc).split(' · ')[0]}`
+    if (!porPC.has(k) || new Date(s.last_seen) > new Date(porPC.get(k).last_seen)) porPC.set(k, s)
+  }
+  for (const [k, s] of porPC) {
+    const v = estadoVersion(s.robot, s.version)
+    if (v.ok !== false) continue
+    const pc = k.split('|')[1]
+    out.push({ clave: `version:${k}`, robot: s.robot, pc, severidad: 'media', titulo: `${NOMBRES[s.robot] || s.robot} corre código viejo en ${pc}`,
+      detalle: `Versión ${v.texto}. En esa PC: cd C:\\Users\\<usuario>\\source\\repos\\hpc-robots y luego git pull (si cambió la tarea, volver a correr su programar-tarea.cmd).` })
   }
   const caidos = out.filter((h) => h.clave.startsWith('caido:') || h.clave.startsWith('error:'))
   if (caidos.length >= 2) {

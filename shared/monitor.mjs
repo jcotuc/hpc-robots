@@ -5,7 +5,26 @@
 //       ROBOT_PC (opcional, nombre a mostrar) · MONITOR_APAGADO=1 para no reportar
 //       ROBOT_CENTRO (opcional, ej. Nodus): centro de servicio. Requiere monitor/03_centros.sql
 //       crearMonitor(robot, { pc, centro }) los fija por código (sin .env)
+// También: reporta la versión de git (shared/version.mjs) y borra logs\*.log de más de 30 días.
 import os from 'node:os'
+import { readdirSync, statSync, unlinkSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { versionRepo } from './version.mjs'
+
+/* Rotación: borra los .log de la carpeta logs del robot con más de 30 días (una vez al día, nunca falla) */
+function limpiarLogs(dias = 30) {
+  try {
+    const dir = 'logs', marca = join(dir, '.limpieza')
+    if (!existsSync(dir)) return
+    try { if (Date.now() - statSync(marca).mtimeMs < 86400e3) return } catch {}
+    writeFileSync(marca, new Date().toISOString())
+    for (const f of readdirSync(dir)) {
+      if (!/\.log$/i.test(f)) continue
+      const ruta = join(dir, f)
+      try { if (Date.now() - statSync(ruta).mtimeMs > dias * 86400e3) unlinkSync(ruta) } catch {}
+    }
+  } catch {}
+}
 
 const LLAMADA_RE = /\bLL[A-Z]?\d+-\d+\b/i
 const corto = (x) => String(x?.message || x || '').split('\n')[0].slice(0, 500)
@@ -19,6 +38,8 @@ export function crearMonitor(robot, { intervaloSeg = 180, activo = true, pc = nu
   const CENTRO = (centro || process.env.ROBOT_CENTRO || '').trim()
   const PC = (pc || (process.env.ROBOT_PC || os.hostname()).trim().toUpperCase()).trim()
   const on = Boolean(activo && URL_ && KEY && process.env.MONITOR_APAGADO !== '1')
+  const VERSION = versionRepo()
+  limpiarLogs()
   let cola = Promise.resolve() // en orden: un "trabajando" nunca llega después del "esperando"
   let avisado = false
   let huboError = false
@@ -49,6 +70,7 @@ export function crearMonitor(robot, { intervaloSeg = 180, activo = true, pc = nu
     const body = { robot, pc: PC, estado: est, detalle: detalle ? corto(detalle) : null, llamada, intervalo_seg: intervaloSeg }
     if (err !== undefined) body.ultimo_error = corto(err)
     if (CENTRO) body.centro = CENTRO
+    if (VERSION) body.version = VERSION   // commit de git de esta PC: el Jefe avisa si quedó vieja
     enviar('estado', body)
   }
   const evento = (tipo, llamada = null, mensaje = null) =>
