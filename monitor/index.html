@@ -45,6 +45,17 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px}
 .tip[hidden]{display:none}
 .tip b.n{font-family:"Press Start 2P",monospace;font-size:9px}
 .tip .l{display:flex;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lienzo{position:relative;line-height:normal}
+#placas{position:absolute;left:0;top:0;pointer-events:none}
+/* Placa debajo de cada cuarto: lo mismo que la tarjeta de la derecha, en corto. Letra de tamaño fijo (legible con cualquier zoom) */
+.placa{position:absolute;box-sizing:border-box;pointer-events:auto;background:rgba(19,15,26,.95);border:1px solid var(--line);padding:3px 6px;display:flex;flex-direction:column;gap:1px;font-size:11px;line-height:13px;overflow:hidden;color:var(--text);cursor:default}
+.placa.error{border-color:var(--err)} .placa.caido{opacity:.7} .placa.trabajando{border-color:#3f6b4e}
+.pl-row{display:flex;justify-content:space-between;align-items:center;gap:4px;white-space:nowrap}
+.pl-badge{font-family:"Press Start 2P",monospace;font-size:7px;line-height:9px;padding:1px 4px;color:#111}
+.pl-meta{color:var(--muted)}
+.pl-1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-det{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-stats{justify-content:flex-start;gap:6px} .pl-stats b{font-family:"Press Start 2P",monospace;font-size:8px} .pl-stats b.ok{color:var(--ok)} .pl-stats b.er{color:var(--err)}
 #mapa{display:block;image-rendering:pixelated;image-rendering:crisp-edges;cursor:pointer}
 .lateral{display:flex;flex-direction:column;gap:12px;min-height:0}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;align-content:start}
@@ -59,6 +70,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px}
   .card{padding:6px 10px;gap:3px}
   .lateral aside h2{padding:8px 12px}
   .lateral aside{flex:1 1 0;min-height:120px;max-height:none;position:static}
+  .lateral .cards{display:none}   /* escritorio: la info de cada robot va en su placa debajo del cuarto; a la derecha solo la bitácora */
 }
 .card.error{border-color:var(--err);animation:pulse 1s infinite}
 .card.caido{border-color:#3a3442}
@@ -106,7 +118,7 @@ aside h2{font-family:"Press Start 2P",monospace;font-size:10px;margin:0;padding:
   <div class="izq">
     <nav class="niveles" id="niveles" aria-label="Centros de servicio"></nav>
     <div class="tip" id="tip" hidden></div>
-    <div class="mapa" id="mapaBox"><canvas id="mapa" aria-label="Mapa del dungeon con un cuarto por robot"></canvas></div>
+    <div class="mapa" id="mapaBox"><div id="lienzo"><canvas id="mapa" aria-label="Mapa del dungeon con un cuarto por robot"></canvas><div id="placas"></div></div></div>
   </div>
   <div class="lateral">
     <div class="cards" id="cards"></div>
@@ -426,11 +438,17 @@ function contarEvento(ev, enVivo = false) {
    ===================================================================== */
 let RW = 184, RH = 120;               // tamaño del cuarto que se está dibujando (el de Digitadores en TODOS es más grande)
 const RW0 = 184, RH0 = 120, G = 30, M = 18;
-const cxDe = q => q.x + (q.puertaX ?? RW0 / 2);   // x de la puerta de arriba/abajo de un cuarto (global)
+const PUERTA_V = RW0 - 20;   // puertas de arriba/abajo pegadas a la derecha: el pasillo vertical no tapa la placa del cuarto
+const cxDe = q => q.x + (q.puertaX ?? PUERTA_V);   // x de la puerta de arriba/abajo de un cuarto (global)
+const juntoA = B => (B.w ? cxDe(B) - 30 : B.x + RW0 / 2 + 26);   // donde se para el Jefe a investigar en un cuarto
 let ZOOM = 1;   // acercar / alejar (botones, Ctrl+rueda)
 try { ZOOM = Math.min(4, Math.max(1, +localStorage.getItem('dungeon-zoom') || 1)); } catch {}
 const cv = document.getElementById('mapa'), ctx = cv.getContext('2d');
 let S = 3, MW = 0, MH = 0, cols = 1, fondo = null, antorchas = [];
+let ESCZ = 1;                         // escala mapa → pantalla (para las placas)
+const placasDatos = new Map();         // lo que va en la placa de cada cuarto (lo llena renderCards)
+let PHv = 56;   // alto (en unidades del mapa) del espacio para la placa: se ajusta para que quepan ~3 renglones en pantalla
+const PH = () => (window.matchMedia('(min-width: 981px)').matches ? PHv : 0);   // celular: sin placas
 const cuartos = new Map(); // robot|pc -> {k, x, y, fase}
 
 function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
@@ -498,7 +516,7 @@ function renderNiveles() {
   nav.querySelectorAll('button[data-n]').forEach(b => b.onclick = () => elegirNivel(b.dataset.n));
 }
 
-function layout() {
+function layout(reintento = false) {
   const todas = allKeys();
   // Cuartos ANCHOS abajo, del ancho de todo el mapa: Guías con 2+ centros (un puesto por centro) y
   // Digitadores con muchos centros (un escritorio por centro). Guías va primero (arriba de Digitadores)
@@ -512,12 +530,12 @@ function layout() {
     const c0 = Math.min(...celdas.map(x => x.c)), r0 = Math.min(...celdas.map(x => x.r));
     const cs = Math.max(...celdas.map(x => x.c)) - c0 + 1, rs = Math.max(...celdas.map(x => x.r)) - r0 + 1;
     const w = 2 * M + cs * RW + (cs - 1) * G;
-    let h = 2 * M + rs * RH + (rs - 1) * G;
+    let h = 2 * M + rs * (RH + PH()) + (rs - 1) * G;
     const wA = cs * RW + (cs - 1) * G, hAs = anchos.map(k => {
       if (k.startsWith('guias|')) return RH + 16;   // logística: un puesto amplio por centro
       const porFila = Math.max(1, Math.floor((wA - 8) / 90)); return Math.max(RH, 34 + Math.ceil(subKeys(k, true).length / porFila) * 78);
     });
-    hAs.forEach(hA => { h += hA + G; });
+    hAs.forEach(hA => { h += hA + PH() + G; });
     return { celdas: celdas.map(x => ({ ...x, c: x.c - c0, r: x.r - r0 })), cols: cs, rows: rs, w, h, wA, hAs, esc: Math.min(cw / w, ch / h) };
   };
   const opciones = [];
@@ -532,21 +550,24 @@ function layout() {
     for (let c = 1; c <= n; c++) opciones.push(medir(lista.map((k, i) => ({ k, r: Math.floor(i / c), c: i % c }))));
   }
   const mejor = opciones.reduce((a, b) => (b.esc > a.esc + 1e-6 ? b : a));
+  // la placa necesita ~52 px de pantalla: según la escala, se reserva más o menos espacio del mapa (una sola vez)
+  if (!reintento && PH()) { const necesita = Math.min(140, Math.max(24, Math.ceil(52 / (mejor.esc * ZOOM)))); if (Math.abs(necesita - PHv) > 2) { PHv = necesita; return layout(true); } }
   cols = mejor.cols; MW = mejor.w; MH = mejor.h;
   const dpr = window.devicePixelRatio || 1, escZ = mejor.esc * ZOOM;
+  ESCZ = escZ;
   cv.style.width = Math.floor(MW * escZ) + 'px'; cv.style.height = Math.floor(MH * escZ) + 'px';
   S = Math.min(escZ * dpr, Math.sqrt(14e6 / (MW * MH)));   // con mucho zoom se limita la resolución (rendimiento)
   cv.width = Math.round(MW * S); cv.height = Math.round(MH * S);
   const viejos = new Map(cuartos); cuartos.clear();
-  mejor.celdas.forEach(({ k, c, r }) => cuartos.set(k, { k, x: M + c * (RW + G), y: M + r * (RH + G), c, r, fase: viejos.get(k)?.fase ?? Math.random() * 8000 }));
+  mejor.celdas.forEach(({ k, c, r }) => cuartos.set(k, { k, x: M + c * (RW + G), y: M + r * (RH + PH() + G), c, r, fase: viejos.get(k)?.fase ?? Math.random() * 8000 }));
   if (anchos.length) {
     // la puerta de arriba da al cuarto de la última fila más cercano al centro; los anchos se apilan con la misma puerta
     const ult = [...cuartos.values()].filter(q => q.r === mejor.rows - 1).map(q => q.c);
     const dc = ult.sort((a, b) => Math.abs(a - (mejor.cols - 1) / 2) - Math.abs(b - (mejor.cols - 1) / 2))[0] ?? 0;
-    let y = M + mejor.rows * (RH + G);
+    let y = M + mejor.rows * (RH + PH() + G);
     anchos.forEach((k, i) => {
-      cuartos.set(k, { k, x: M, y, c: dc, r: mejor.rows + i, w: mejor.wA, h: mejor.hAs[i], puertaX: dc * (RW + G) + RW / 2, fase: viejos.get(k)?.fase ?? Math.random() * 8000 });
-      y += mejor.hAs[i] + G;
+      cuartos.set(k, { k, x: M, y, c: dc, r: mejor.rows + i, w: mejor.wA, h: mejor.hAs[i], puertaX: dc * (RW + G) + PUERTA_V, fase: viejos.get(k)?.fase ?? Math.random() * 8000 });
+      y += mejor.hAs[i] + PH() + G;
     });
   }
   construirFondo(n, mejor.rows + anchos.length);
@@ -620,7 +641,7 @@ function construirFondo(n, rows) {
     const der = [...cuartos.values()].find(o => o.r === q.r && o.c === q.c + 1);
     if (der) pasillo(q.x + RW, q.y + 76, G, 16, true);
     const abajo = [...cuartos.values()].find(o => o.c === q.c && o.r === q.r + 1);
-    if (abajo) pasillo(cxDe(q) - 9, q.y + (q.h || RH), 18, G, false);
+    if (abajo) pasillo(cxDe(q) - 9, q.y + (q.h || RH), 18, G + PH(), false);   // pasa entre las dos mitades de la placa
   });
   // entrada del dungeon (escalera) arriba a la izquierda
   if (VISTA === 'dungeon') { p(4, 4, 10, 10, '#2b2433'); for (let i = 0; i < 4; i++) p(5, 5 + i * 2.5, 8 - i * 2, 2, '#3a3046'); }
@@ -858,7 +879,7 @@ function cuartoBase(q, nombre, col, dim, t) {
   const hayArriba = [...cuartos.values()].some(o => o.c === q.c && o.r === q.r - 1);
   if (hayIzq) px(0, 76, 4, 16, T.puerta);
   if (hayDer) px(RW - 4, 76, 4, 16, T.puerta);
-  const pX = q.puertaX ?? RW / 2;
+  const pX = q.puertaX ?? PUERTA_V;
   if (hayAbajo) px(pX - 9, RH - 4, 18, 4, T.puerta);
   if (hayArriba) { px(pX - 9, 14, 18, 12, 'rgba(0,0,0,.45)'); px(pX - 9, 14, 18, 1, T.ladrilloLuz); }   // puerta de arriba
   // luces del cuarto (debajo de la placa)
@@ -1297,7 +1318,7 @@ function rutaJefe(kJ, kD) {
   if (base.length >= 4 && Math.abs(base[1][1] - (A.y + 84)) < 1) pts.push([base[2][0], A.y + 112], [base[2][0], A.y + 84], ...base.slice(3));   // puerta lateral
   else if (base[1][1] < A.y + 60) pts.push([A.x + 146, A.y + 112], [A.x + 146, A.y + 30], [A.x + C, A.y + 30], ...base.slice(2));                 // puerta de arriba: rodea el trono
   else pts.push(...base.slice(1));
-  const B = cuartos.get(kD); pts[pts.length - 1] = [cxDe(B) + 26, B.y + 104];
+  const B = cuartos.get(kD); pts[pts.length - 1] = [juntoA(B), B.y + 104];
   return pts;
 }
 function porInvestigar(ahora) {
@@ -1368,7 +1389,7 @@ function dibujarJefeFuera(t) {
   }
   if (INV.fase === 'investigar') {
     const B = cuartos.get(INV.k); if (!B) return;
-    const x = cxDe(B) + 26, y = B.y + 104, p = (ahora - INV.t0) / INVESTIGAR_MS;
+    const x = juntoA(B), y = B.y + 104, p = (ahora - INV.t0) / INVESTIGAR_MS;
     jefeRey(x, y, t, { pose: 'pie', mano: 'tabla', mira: Math.sin(t / 700) });
     lupa(x - 16 + Math.sin(t / 350) * 7, y - 34 + Math.cos(t / 450) * 3, t);
     if (p < .6) {
@@ -1790,6 +1811,7 @@ function renderCards() {
   const cont = document.getElementById('cards');
   renderNiveles();
   const cnt = { trabajando: 0, esperando: 0, error: 0, caido: 0, sindatos: 0, durmiendo: 0, libre: 0 };
+  placasDatos.clear();
   cont.innerHTML = [...cuartos.keys()].map(k => {
     const [id, pc] = k.split('|'), s = statusDe(k), e = estadoVista(k), m = meta(id);
     if (m.sala === 'cafeteria') {
@@ -1807,6 +1829,8 @@ function renderCards() {
       : e === 'sindatos' ? 'Aún no reporta al monitor'
       : e === 'durmiendo' ? `Fuera de horario (${m.horario.desde}–${m.horario.hasta})${s ? ' · última: ' + (s.detalle || '') : ''}`
       : (s?.detalle || '') + (s?.llamada ? (m.sala === 'correo' ? ' · Ref. ' : m.sala === 'catalogo' ? ' · Código ' : ' · Llamada ') + s.llamada : '') + (enCafe(k) ? ' · en la cafetería' : '') + (cg && cg.pendientes > 0 && e !== 'trabajando' ? ` · ${cg.pendientes} pendiente(s)` : '');
+    placasDatos.set(k, { e, s, det, global: m.global, ok: rs.ok_hoy, err: rs.errores_hoy,
+      pcTxt: esGrupo(k) ? `${subKeys(k).length} centro(s)` : `PC ${String(pc).replace(/ · .*$/, '')}${s?.version ? ' · v' + s.version : ''}` });
     return `<article class="card ${e}" data-k="${esc(k)}">
       <div class="row"><span class="name" style="color:${m.color}">${esc(nombreDe(k))}</span><span class="badge" style="background:${ESTADOS[e].c}">${ESTADOS[e].txt}</span></div>
       <div class="row meta"><span>${esGrupo(k) ? `${subKeys(k).length} centro(s) · un cuarto` : `${esc(m.global ? 'Todos los centros' : centroDe(k))} · PC: ${esc(String(pc).replace(/ · .*$/, ''))}`}${s?.version ? ' · v' + esc(s.version) : ''}</span><span>${hace(s?.last_seen)}</span></div>
@@ -1833,6 +1857,31 @@ function renderCards() {
    .map(([e, n]) => `<div class="kpi"><span class="dot" style="background:${ESTADOS[e].c}"></span>${ESTADOS[e].txt} ${n}</div>`).join('')
    + (hallazgos.length ? `<div class="kpi" style="border-color:#f59e0b"><span class="dot" style="background:#f59e0b"></span>JEFE: ${hallazgos.length} ALERTA${hallazgos.length > 1 ? 'S' : ''}</div>` : '');
   document.title = (cnt.error + cnt.caido ? `(${cnt.error + cnt.caido}) ` : '') + T.titulo;
+  renderPlacas();
+}
+/* Placa debajo de cada cuarto. Si hay un cuarto abajo, se parte en dos para dejar ver el pasillo (por ahí caminan los robots) */
+function renderPlacas() {
+  const cont = document.getElementById('placas'), ph = PH();
+  if (!cont) return;
+  if (!ph) { cont.innerHTML = ''; return; }
+  const z = ESCZ; cont.style.width = Math.floor(MW * z) + 'px'; cont.style.height = Math.floor(MH * z) + 'px';
+  const todos = [...cuartos.values()];
+  cont.innerHTML = todos.map(q => {
+    const d = placasDatos.get(q.k); if (!d) return '';
+    const w = q.w || RW0, y = q.y + (q.h || RH0) + 3, h = ph - 6;   // unidades del mapa (× z = pantalla)
+    const cab = `<div class="pl-row"><span class="pl-badge" style="background:${ESTADOS[d.e].c}">${ESTADOS[d.e].txt}</span><span class="pl-meta">${hace(d.s?.last_seen)}</span></div>`;
+    const pc = `<div class="pl-meta pl-1">${esc(d.pcTxt)}</div>`;
+    const det = `<div class="pl-det">${esc(d.det || '—')}</div>`;
+    const st = d.global ? '' : `<div class="pl-row pl-stats"><span>HOY OK <b class="ok">${d.ok || 0}</b></span>${d.err ? `<span>ERR <b class="er">${d.err}</b></span>` : ''}</div>`;
+    const tit = esc(`${d.pcTxt} · ${d.det || ''}`);
+    const caja = (x, ancho, html) => `<div class="placa ${d.e}" title="${tit}" style="left:${Math.round(x * z)}px;top:${Math.round(y * z)}px;width:${Math.round(ancho * z)}px;height:${Math.round(h * z)}px">${html}</div>`;
+    const abajo = todos.some(o => o.c === q.c && o.r === q.r + 1);
+    const okTxt = d.global ? '' : `<span class="pl-stats">OK <b class="ok">${d.ok || 0}</b>${d.err ? ` · ERR <b class="er">${d.err}</b>` : ''}</span>`;
+    const r1 = `<div class="pl-row"><span class="pl-badge" style="background:${ESTADOS[d.e].c}">${ESTADOS[d.e].txt}</span><span class="pl-meta">${okTxt}${okTxt ? ' · ' : ''}${hace(d.s?.last_seen)}</span></div>`;
+    const r2 = `<div class="pl-meta pl-1">${esc(d.pcTxt)}</div>`;
+    if (!abajo) return caja(q.x, w, r1 + r2 + det);
+    return caja(q.x, cxDe(q) - q.x - 13, r1 + r2 + det);   // el pasillo baja por la derecha (18 + bordes)
+  }).join('');
 }
 
 function renderLog() {
