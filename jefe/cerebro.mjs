@@ -157,7 +157,8 @@ REGLAS:
 - Las NOTAS DE JOSHUA son verdad y tienen prioridad sobre todo lo demás.
 - Si las fichas no tienen nada que ver con la pregunta, di que no encontraste ese producto y pide más detalles (marca, potencia, uso).
 - Máximo 8 líneas. Ve directo al grano: primero la respuesta, después el detalle.`
-const esSeguimiento = (t) => palabrasCortas(t) <= 6 || /\b(ese|esa|eso|esos|esas|el primero|el segundo|el tercero|el otro|cual de|y el|y la|tambien|comparalos|compara)\b/i.test(t.normalize('NFD').replace(/[̀-ͯ]/g, ''))
+// seguimiento = habla de lo anterior ("¿y cuánto pesa?", "compáralos", "el primero"), NO solo por ser corta ("taladro percutor" es pregunta nueva)
+const esSeguimiento = (t) => /^\s*¿?\s*y\b|\b(ese|esa|eso|esos|esas|este|esta|el primero|el segundo|el tercero|el otro|la otra|cual de|cuál de|tambien|también|compar\w*|cuanto pesa|cuánto pesa|que garantia|qué garantía|mas potente|más potente)\b/i.test(String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
 const palabrasCortas = (t) => String(t).trim().split(/\s+/).length
 const sobreRobots = (t) => /robot|alerta|digitador|citas|guias|correo|garantias|jefe|pendiente|cshp|llamada|bandeja|caido|error/i.test(t.normalize('NFD').replace(/[̀-ͯ]/g, ''))
 
