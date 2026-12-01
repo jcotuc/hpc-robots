@@ -112,3 +112,10 @@ Robot nuevo = `correr.cmd` + `correr-oculto.vbs` + `programar-tarea` que use el 
 - `jefe/versiones.mjs` compara esa versión contra el último commit que tocó la carpeta del robot o `shared/` en origin/main (git fetch 1×hora, sin pedir contraseña).
 - El Jefe abre un hallazgo **media** `version:<robot>|<pc>` si una PC corre código viejo (va al resumen, no es crítico). Kardex (Python) y garantías no reportan versión.
 - Telegram `/salud`: cada robot, su PC, último reporte y si está al día; lista filas viejas (+7 días) para limpiar.
+
+## Bóveda de Obsidian (`boveda\`, 30-nov-2026)
+Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes (CSHP, Supabase, Power BI, Truper), decisiones y pendientes. Inicio: `boveda\Inicio.md`.
+- Se abre en Obsidian como bóveda (`C:\Users\jcotuc\source\repos\hpc-robots\boveda`) y se versiona con git. `.obsidian/workspace*.json` no va a git.
+- `jefe\conocimiento.mjs` indexa todas las notas (menos `plantillas\`) para el chat libre: lo que Joshua escribe ahí lo usa el Jefe al instante.
+- `reglas\` lleva frontmatter (`id`, `robot`, `severidad`, `motor`). Hoy son conocimiento; `motor: si` las activará cuando el motor de reglas lea la bóveda (fase 2.3).
+- No confundir con `jefe\cerebro\` (cola local de la IA, no va a git).

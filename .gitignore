@@ -26,3 +26,7 @@ telegram-resumenes.json
 # Jefe: notas, historial del chat libre (local)
 jefe/conocimiento/
 jefe/_c3.mjs
+
+# Bóveda Obsidian: estado local de la ventana
+boveda/.obsidian/workspace*.json
+boveda/.trash/

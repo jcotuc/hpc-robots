@@ -87,6 +87,17 @@ function leerDocs() {
     for (const l of readFileSync(f, 'utf8').split(/\r?\n/)) { if (/^#{1,3}\s/.test(l)) { cerrar(); seccion = l.replace(/^#+\s*/, '') } else buf.push(l) }
     cerrar()
   }
+  // Bóveda de Obsidian (..\boveda): lógica de negocio, reglas, centros, fuentes. Sin frontmatter ni plantillas.
+  const recorrer = (dir) => { for (const d of readdirSync(dir, { withFileTypes: true })) {
+    if (d.name.startsWith('.') || d.name === 'plantillas') continue
+    const ruta = `${dir}/${d.name}`
+    if (d.isDirectory()) recorrer(ruta)
+    else if (d.name.endsWith('.md')) {
+      const nota = d.name.slice(0, -3), t = readFileSync(ruta, 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replace(/\[\[([^\]|]+)(\|[^\]]+)?\]\]/g, '$1').trim()
+      for (let i = 0; i < t.length; i += 900) if (t.length > 40) out.push({ tipo: 'doc', robot: 'boveda', nombre: `Bóveda · ${nota}`, categoria: 'boveda', marca: '', extra: `${nota} ${t.slice(i, i + 900)}`, texto: t.slice(i, i + 900) })
+    }
+  } }
+  if (existsSync('../boveda')) recorrer('../boveda')
   return out
 }
 export function buscarDocs(texto, k = 3) { return buscarEn(cargar().docs, texto, k).filter((d) => d.puntos > 2) }
