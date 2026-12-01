@@ -26,6 +26,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `jefe\` | Audita a los robots (ver abajo) | HPCLPJCOTUC | HPC Jefe, **c/3 min**, 6–21 | kkzo + ConsumosCS |
 | `guias\` | Status 106 + imprime guía y diagnóstico | HPCPCLOGISTICA (token) | HPC Guias CSHP, c/3 min | solo monitor |
 | `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | PC de oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots`), token | **manual** (`correr.cmd` / `npm.cmd run prod`) | kkzo |
+| `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
@@ -124,3 +125,13 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Tabla `truper_productos` en **ConsumosCS** (`monitor/11_truper_catalogo.sql`, RLS sin políticas: solo service_role; dato del negocio, las apps lo pueden usar).
 - `jefe/conocimiento.mjs → sincronizarCatalogo()`: si la PC tiene `truper\salida\truper_productos.json` (corre el robot Truper) lo **sube** cuando cambia; si no, lo **baja** a `jefe\conocimiento\catalogo.json`.
 - escucha.mjs lo revisa al arrancar y cada hora. Manual: `node --env-file=.env cerebro.mjs --catalogo`.
+
+## Espejo CSHP (`espejo-cshp\`, 1-dic-2026)
+- Primer robot que lee CSHP por **SQL** (los demás usan la web). Usuario `CADENA\jcotuc`: db_datareader, sin escritura. Escribir en CSHP sigue siendo SOLO por la web (robots Playwright).
+- ConsumosCS: `cshp_llamadas`, `cshp_llamadas_log`, `cshp_status`, `cshp_centros`, `cshp_sync_estado` (marca del log), `cshp_refrescar` (botón Actualizar), vista `cshp_conteo_status`, RPC `cshp_tracking(llamada, teléfono|NIT)` para clientes (anon, sin comentario).
+- Roadmap: 1) espejo · 2) pantalla técnicos en Servicio para Crecer · 3) tracking clientes · 4) cola de acciones (crear llamada / cambiar status) que ejecutan robots Playwright.
+- Pendiente: agregarlo a `ROBOTS` en `monitor\index.html` y a `NOMBRES` en `jefe\revisar.mjs`.
+
+## Mover robots de PC: `instalar-pc.ps1` (raíz del repo)
+- PC nueva: `.\instalar-pc.ps1 -Robots a,b,c` (git pull, npm/pip, Playwright, revisa .env, Outlook, Ollama, RAM) → en la anterior `-Apagar` → en la nueva `-Programar`.
+- Los `.env` se copian a mano (no van en git). Kardex, Solicitud y Despacho van juntos (comparten la pausa de Kardex).
