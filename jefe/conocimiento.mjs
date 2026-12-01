@@ -122,13 +122,22 @@ export async function sincronizarCatalogo({ log = console.log } = {}) {
   } catch (e) { log(`   catálogo: no pude sincronizar con Supabase (${String(e.message || e).slice(0, 150)})`); return 'error' }
 }
 
+/* Cómo se le dice en el taller → cómo lo llama el catálogo Truper (se AGREGA a la búsqueda, no reemplaza) */
+const SINONIMOS = [
+  [/percutor|percusi[oó]n/, 'rotomartillo'], [/amoladora|pulidora|esmeril\b|esmerilador\b/, 'esmeriladora'], [/planta (electrica|de luz)|planta generadora/, 'generador'],
+  [/bomba de agua|bomba para agua/, 'bomba'], [/caladora/, 'sierra caladora'], [/chapeadora|desbrozadora|orilladora/, 'desbrozadora'],
+  [/barreno|barrenar/, 'taladro broca'], [/demoledor|rompedor/, 'martillo demoledor'], [/lavadora a presion|karcher/, 'hidrolavadora'],
+  [/motosierra|moto sierra/, 'motosierra'], [/inalambric|bateria|recargable/, 'inalámbrico ion litio'], [/pistola de calor/, 'pistola calor'],
+]
+const conSinonimos = (texto) => { const t = norm(texto); return [texto, ...SINONIMOS.filter(([re]) => re.test(t)).map(([, s]) => s)].join(' ') }
+
 /* Busca productos: primero código/clave exactos ("43041", "GCU-6BG"), después por palabras */
 export function buscarProductos(texto, k = 5) {
   const idx = cargar(), exactos = []
   for (const m of String(texto).match(/\b\d{4,6}\b|\b[A-Z]{2,}[A-Z0-9]*-[A-Z0-9-]+\b/gi) || []) {
     const d = idx.porCodigo.get(m) || idx.porCodigo.get(norm(m)); if (d && !exactos.includes(d)) exactos.push(d)
   }
-  return [...exactos, ...buscarEn(idx.cat, texto, k).filter((d) => !exactos.includes(d))].slice(0, k)
+  return [...exactos, ...buscarEn(idx.cat, conSinonimos(texto), k).filter((d) => !exactos.includes(d))].slice(0, k)
 }
 /* Documentación de TODOS los robots: CONTEXTO.md + README.md de cada carpeta, partida por secciones */
 function leerDocs() {
