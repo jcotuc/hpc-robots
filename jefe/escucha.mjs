@@ -8,7 +8,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { telegramListo, procesarMensajes, marcarEscuchaViva, iaLista } from './telegram.mjs'
 import { contextoTelegram, log, corto } from './contexto-telegram.mjs'
-import { procesarCola, calentar, precargar } from './cerebro.mjs'   // el cerebro corre AQUÍ: sin arrancar procesos ni recargar el catálogo
+import { procesarCola, calentar, precargar } from './cerebro.mjs'
+import { sincronizarCatalogo } from './conocimiento.mjs'   // el cerebro corre AQUÍ: sin arrancar procesos ni recargar el catálogo
 
 if (!telegramListo()) { console.log('Falta TELEGRAM_TOKEN / TELEGRAM_CHAT_ID en .env'); process.exit(1) }
 const HASTA = Date.now() + 12 * 3600e3   // cada 12 h se reinicia sola (la tarea la vuelve a levantar)
@@ -24,6 +25,14 @@ function despertarCerebro() {
   procesarCola().catch((e) => log(`Cerebro: ${corto(e, 150)}`))   // sin await: sigue escuchando mientras piensa
 }
 
+// catálogo Truper: Supabase ↔ esta PC al arrancar y cada hora (sube si aquí corre Truper, baja si no)
+let catalogoRevisado = 0
+async function revisarCatalogo() {
+  catalogoRevisado = Date.now()
+  const r = await sincronizarCatalogo({ log })
+  if (r === 'bajado' && iaLista()) precargar()
+}
+await revisarCatalogo()
 if (iaLista()) precargar()   // catálogo en memoria una sola vez (~3 s)
 // Se reinicia sola si cambia su código (git pull): la tarea de cada 5 min la vuelve a levantar con lo nuevo
 const CODIGO = ['escucha.mjs', 'telegram.mjs', 'cerebro.mjs', 'conocimiento.mjs', 'versiones.mjs', 'contexto-telegram.mjs', 'cshp.mjs', '../shared/version.mjs']
@@ -33,6 +42,7 @@ const FIRMA = firma()
 log('TELEGRAM escucha encendida')
 let fallas = 0
 while (Date.now() < HASTA) {
+  if (Date.now() - catalogoRevisado > 3600e3) revisarCatalogo()   // sin await: sigue escuchando
   if (firma() !== FIRMA) { log('TELEGRAM escucha: cambió el código, me reinicio para usar lo nuevo'); process.exit(0) }
   marcarEscuchaViva()
   const ok = await procesarMensajes(contextoTelegram(), 25).catch((e) => { log(`Telegram escucha: ${corto(e, 150)}`); return false })

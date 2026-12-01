@@ -119,3 +119,8 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - `jefe\conocimiento.mjs` indexa todas las notas (menos `plantillas\`) para el chat libre: lo que Joshua escribe ahí lo usa el Jefe al instante.
 - `reglas\` lleva frontmatter (`id`, `robot`, `severidad`, `motor`). Hoy son conocimiento; `motor: si` las activará cuando el motor de reglas lea la bóveda (fase 2.3).
 - No confundir con `jefe\cerebro\` (cola local de la IA, no va a git).
+
+## Catálogo Truper en Supabase (1-dic-2026)
+- Tabla `truper_productos` en **ConsumosCS** (`monitor/11_truper_catalogo.sql`, RLS sin políticas: solo service_role; dato del negocio, las apps lo pueden usar).
+- `jefe/conocimiento.mjs → sincronizarCatalogo()`: si la PC tiene `truper\salida\truper_productos.json` (corre el robot Truper) lo **sube** cuando cambia; si no, lo **baja** a `jefe\conocimiento\catalogo.json`.
+- escucha.mjs lo revisa al arrancar y cada hora. Manual: `node --env-file=.env cerebro.mjs --catalogo`.

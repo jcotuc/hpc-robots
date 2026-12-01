@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { readdirSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync, appendFileSync, statSync } from 'node:fs'
 import { enviar, editar, accion, mdAHtml, h, textoPropuestaRegla, telegramListo } from './telegram.mjs'
-import { buscarProductos, buscarNotas, buscarDocs, ficha, leerHistorial, guardarTurno, infoCatalogo } from './conocimiento.mjs'
+import { buscarProductos, buscarNotas, buscarDocs, ficha, leerHistorial, guardarTurno, infoCatalogo, sincronizarCatalogo } from './conocimiento.mjs'
 import { abrirCSHP, leerLlamada, cerrarCSHP } from './cshp.mjs'   // SOLO LECTURA: nunca modifica, cambia status ni acepta nada
 
 const E = process.env
@@ -396,6 +396,11 @@ export async function procesarCola() {
 }
 
 async function main() {
+  if (process.argv.includes('--catalogo')) {   // node --env-file=.env cerebro.mjs --catalogo   (sube o baja el catálogo Truper de Supabase)
+    console.log(`Catálogo: ${await sincronizarCatalogo()} · ${infoCatalogo().productos} productos en esta PC`)
+    return
+  }
+  if (process.argv.includes('--chat')) await sincronizarCatalogo()
   if (process.argv.includes('--investiga')) {   // node --env-file=.env cerebro.mjs --investiga "qué pasó con LLM21-322408"
     const { resp, fuentes } = await investigar(process.argv.slice(process.argv.indexOf('--investiga') + 1).join(' '))
     console.log(`\n${resp}\n\nFuentes: ${fuentes.join(' · ')}`)

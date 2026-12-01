@@ -1,12 +1,15 @@
 /**
  * Conocimiento del Jefe para el chat libre (PRUEBA):
- *   · Catálogo Truper (truper\salida\truper_productos.json, ~15 mil productos) con buscador propio (BM25, sin internet)
+ *   · Catálogo Truper (~15 mil productos) con buscador propio (BM25). Vive en Supabase (ConsumosCS.truper_productos):
+ *     la PC que corre el robot Truper lo SUBE cuando cambia; las demás lo BAJAN a conocimiento\catalogo.json (copia local)
  *   · Notas que Joshua le enseña ("/aprende …"): se buscan igual que el catálogo y la IA las usa como verdad
  * La IA local NO se re-entrena: lee lo que este buscador le encuentra en cada pregunta (así lo nuevo cuenta al instante).
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync, renameSync } from 'node:fs'
 
-const CATALOGO = '../truper/salida/truper_productos.json'
+const CATALOGO = '../truper/salida/truper_productos.json'   // lo genera el robot Truper (solo en su PC)
+const CACHE = 'conocimiento/catalogo.json'                  // copia bajada de Supabase (las demás PCs)
+const SUBIDO = 'conocimiento/catalogo-subido.txt'           // qué versión del archivo local ya se subió
 const NOTAS = 'conocimiento/notas.json'
 const HISTORIAL = 'conocimiento/historial.json'
 
@@ -53,7 +56,8 @@ function cargar() {
   if (IDX) return IDX
   const t0 = Date.now()
   let productos = []
-  if (existsSync(CATALOGO)) productos = JSON.parse(readFileSync(CATALOGO, 'utf8')).filter((p) => p.nombre)
+  const fuente = existsSync(CATALOGO) ? CATALOGO : existsSync(CACHE) ? CACHE : null
+  if (fuente) productos = JSON.parse(readFileSync(fuente, 'utf8')).filter((p) => p.nombre)
   const porCodigo = new Map()
   const docs = productos.map((p) => {
     const specs = (p.especificaciones || []).map((s) => `${s.nombre}: ${s.valor}`)
@@ -62,11 +66,60 @@ function cargar() {
     porCodigo.set(d.codigo, d); if (d.clave) porCodigo.set(norm(d.clave), d)
     return d
   })
-  IDX = { cat: indexar(docs), porCodigo, n: docs.length, fecha: existsSync(CATALOGO) ? statSync(CATALOGO).mtime : null }
+  IDX = { cat: indexar(docs), porCodigo, n: docs.length, fecha: fuente ? statSync(fuente).mtime : null }
   IDX.notas = indexar(leerNotas().map((n) => ({ tipo: 'nota', nombre: n.texto, categoria: '', marca: '', extra: '', ...n })))
   IDX.docs = indexar(leerDocs())
   console.log(`   catálogo: ${docs.length} productos · ${IDX.docs.N} secciones de documentación · ${Date.now() - t0} ms`)
   return IDX
+}
+
+/* ── Catálogo en Supabase: sube (si esta PC tiene el archivo del robot Truper) o baja (si no) ── */
+const COLS = ['codigo', 'clave', 'nombre', 'categoria', 'marca', 'modulo', 'pagina', 'caracteristicas', 'especificaciones', 'empaque_individual', 'empaque', 'garantia', 'origen', 'descargas']
+async function sb(path, { method = 'GET', body, prefer } = {}) {
+  // vive en ConsumosCS (dato del negocio: lo pueden usar las apps), no en kkzo (monitor)
+  const url = (process.env.CONSUMOS_URL || '').replace(/\/$/, ''), key = process.env.CONSUMOS_SERVICE_ROLE_KEY || ''
+  if (!url || !key) throw new Error('falta CONSUMOS_URL / CONSUMOS_SERVICE_ROLE_KEY en .env')
+  const r = await fetch(`${url}/rest/v1/${path}`, { method, signal: AbortSignal.timeout(120000),
+    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) }, body: body ? JSON.stringify(body) : undefined })
+  if (!r.ok) throw new Error(`Supabase ${path.split('?')[0]} HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`)
+  return method === 'GET' ? r.json() : null
+}
+/** → 'subido' | 'bajado' | 'al día' | 'sin catálogo'. Nunca lanza: si falla, se queda con lo que tenga. */
+export async function sincronizarCatalogo({ log = console.log } = {}) {
+  try {
+    mkdirSync('conocimiento', { recursive: true })
+    if (existsSync(CATALOGO)) {
+      // esta PC tiene el archivo del robot Truper: subirlo si cambió desde la última vez
+      const version = String(statSync(CATALOGO).mtimeMs)
+      if (existsSync(SUBIDO) && readFileSync(SUBIDO, 'utf8').trim() === version) return 'al día'
+      const inicio = new Date().toISOString(), t0 = Date.now()
+      const productos = JSON.parse(readFileSync(CATALOGO, 'utf8')).filter((p) => p.nombre && p.codigo)
+      if (productos.length < 1000) { log(`   catálogo local con solo ${productos.length} productos: no lo subo`); return 'al día' }
+      for (let i = 0; i < productos.length; i += 500) {
+        const lote = productos.slice(i, i + 500).map((p) => ({ ...Object.fromEntries(COLS.map((c) => [c, p[c] ?? null])), codigo: String(p.codigo), actualizado: inicio }))
+        await sb('truper_productos?on_conflict=codigo', { method: 'POST', body: lote, prefer: 'resolution=merge-duplicates,return=minimal' })
+      }
+      // productos que Truper ya no tiene: se borran (solo después de subir TODO bien)
+      await sb(`truper_productos?actualizado=lt.${encodeURIComponent(inicio)}`, { method: 'DELETE', prefer: 'return=minimal' })
+      writeFileSync(SUBIDO, version)
+      log(`   catálogo SUBIDO a Supabase: ${productos.length} productos en ${Math.round((Date.now() - t0) / 1000)} s`)
+      return 'subido'
+    }
+    // esta PC no corre Truper: bajar de Supabase si allá hay algo más nuevo que la copia local
+    const [ult] = await sb('truper_productos?select=actualizado&order=actualizado.desc&limit=1')
+    if (!ult) return existsSync(CACHE) ? 'al día' : 'sin catálogo'
+    if (existsSync(CACHE) && statSync(CACHE).mtimeMs >= new Date(ult.actualizado).getTime()) return 'al día'
+    const t0 = Date.now(), todos = []
+    for (let desde = 0; ; desde += 1000) {
+      const pag = await sb(`truper_productos?select=${COLS.join(',')}&order=codigo&limit=1000&offset=${desde}`)
+      todos.push(...pag); if (pag.length < 1000) break
+    }
+    if (todos.length < 1000) { log(`   Supabase solo trae ${todos.length} productos: no reemplazo la copia local`); return 'al día' }
+    writeFileSync(CACHE + '.tmp', JSON.stringify(todos)); renameSync(CACHE + '.tmp', CACHE)   // nunca queda a medias
+    IDX = null   // el buscador se vuelve a armar con lo nuevo
+    log(`   catálogo BAJADO de Supabase: ${todos.length} productos en ${Math.round((Date.now() - t0) / 1000)} s`)
+    return 'bajado'
+  } catch (e) { log(`   catálogo: no pude sincronizar con Supabase (${String(e.message || e).slice(0, 150)})`); return 'error' }
 }
 
 /* Busca productos: primero código/clave exactos ("43041", "GCU-6BG"), después por palabras */
