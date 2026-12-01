@@ -179,7 +179,8 @@ const ROBOTS = [
      así que si se salta una lectura sale CAÍDO */
   { id: 'solicitud-repuestos', nombre: 'Solicitud repuestos', sala: 'repuestos', centro: 'Nodus', color: '#34d399', look: 'gorra', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
   { id: 'despacho-repuestos',  nombre: 'Despacho repuestos',  sala: 'repuestos', centro: 'Nodus', color: '#a3e635', look: 'casco', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
-  { id: 'auditor-repuestos',   nombre: 'Auditor repuestos',   sala: 'repuestos', centro: 'Nodus', color: '#e879f9', look: 'lentes', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
+  { id: 'auditor-repuestos',   nombre: 'Auditor repuestos',   sala: 'repuestos', centro: 'Nodus', retirado: true,   // retirado (dic-2026): ya no se usa; para volverlo a mostrar, quitar retirado
+    color: '#e879f9', look: 'lentes', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
   { id: 'kardex',              nombre: 'Kardex inventario',   sala: 'kardex',    centro: 'Nodus', color: '#38bdf8', look: 'corbata', horario: { dias: LS, desde: '06:30', hasta: '18:30' } },
   // { id: 'mimo', nombre: 'MiMo', sala: 'recepcion', color: '#fb923c', horario: { dias: LS, desde: '05:55', hasta: '20:25' } },
 ];
@@ -470,8 +471,8 @@ const centroDe = k => {
 let nivel = 'todos';
 try { nivel = new URLSearchParams(location.search).get('centro') || localStorage.getItem('dungeon-nivel') || 'todos'; } catch {}
 function todasLasKeys() {
-  const ks = new Set([...status.keys()].filter(k => ROBOTS.some(r => r.id === k.split('|')[0])).map(k => cuartoDe(k.split('|')[0], k.split('|')[1])));
-  ROBOTS.forEach(r => { if (![...ks].some(k => k.startsWith(r.id + '|'))) ks.add(key(r.id, '—')); });
+  const ks = new Set([...status.keys()].filter(k => ROBOTS.some(r => r.id === k.split('|')[0] && !r.retirado)).map(k => cuartoDe(k.split('|')[0], k.split('|')[1])));
+  ROBOTS.forEach(r => { if (!r.retirado && ![...ks].some(k => k.startsWith(r.id + '|'))) ks.add(key(r.id, '—')); });   // retirados: sin cuarto
   const orden = id => ROBOTS.findIndex(r => r.id === id);
   return [...ks].sort((a, b) => orden(a.split('|')[0]) - orden(b.split('|')[0]) || a.localeCompare(b));
 }
