@@ -28,6 +28,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | PC de oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots`), token | **manual** (`correr.cmd` / `npm.cmd run prod`) | kkzo |
 | `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
+| `cotizador\` | Insumo Cotizador.xlsx de Team BI (OneDrive) → `cotizador` | HPCLPJCOTUC | HPC Cotizador, c/30 min 6:40–20:40 | ConsumosCS |
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
 | `monitor\` | Dungeon (dashboard) + SQL del monitor | Vercel | — | kkzo |
@@ -139,3 +140,10 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Los `.env` se copian a mano (no van en git). Kardex, Solicitud y Despacho van juntos (comparten la pausa de Kardex).
 - PC de **bodega** (dedicada): grupo `bodega` en `instalar-pc.ps1` = kardex, solicitud-repuestos, despacho-repuestos, auditor-repuestos. Robot nuevo de bodega → agregarlo a `$GRUPOS`.
 - Monitor en vivo de bodega: `monitor-bodega.cmd` (raíz) → `shared/ver-bodega.mjs`: estado de Solicitud/Despacho/Auditor + pausa de Kardex + lo que hacen, leyendo los logs de esa PC.
+
+## Cotizador (`cotizador\`, 2-dic-2026)
+- Fuente: `Insumo Cotizador.xlsx` que genera Team BI con su query (usuario `reportesbi`, hoy 1×día 6:30; BI puede subir la frecuencia). Joshua NO tiene acceso a esa base.
+- SharePoint `TeamBI153 › Fuentes de Información › Centro de Servicio › Insumo Cotizador` → acceso directo en OneDrive: `C:\Users\jcotuc\OneDrive - HPC\Team BI - Insumo Cotizador\Insumo Cotizador.xlsx` (`EXCEL_RUTA`). Sin Azure.
+- Solo sube SKUs nuevos/cambiados (`foto.json` local); los que ya no vienen → `en_reporte=false`. ~82 mil SKUs (SKU = llave, texto). Precios con IVA; DescuentoHH tal cual (Y/N).
+- ConsumosCS: `cotizador`, `cotizador_historial` (trigger: costo, precios, descontinuado, descuento_hh, en_reporte; cantidades NO), `cotizador_sync_log`, vista `cotizador_vista` (sin costo, `authenticated`). SQL: `cotizador\sql\01_cotizador.sql`.
+- Excel con más de `VIEJO_HORAS` (30) sin actualizarse → robot en ERROR → el Jefe avisa. Si BI cambia columnas, el robot se detiene sin subir nada.

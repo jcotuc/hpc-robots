@@ -177,6 +177,8 @@ const ROBOTS = [
   { id: 'truper',      nombre: 'Catálogo Truper', sala: 'catalogo', centro: COMUN, manual: true, color: '#f97316', look: 'casco', intervalo: 600 },
   /* Espejo CSHP (espejo-cshp/espejo.mjs): copia CSHP (SQL, solo lectura) a ConsumosCS. La pared grafica los ms de cada ciclo (espejo_ciclos, kkzo) */
   { id: 'espejo',      nombre: 'Espejo CSHP', sala: 'espejo', centro: COMUN, color: '#22d3ee', look: 'lentes', intervalo: 300, horario: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:00', hasta: '21:00' } },
+  /* Cotizador (cotizador/cotizador.mjs): sube Insumo Cotizador.xlsx de Team BI (OneDrive) a ConsumosCS. Cada 30 min; si el Excel no cambió, no hace nada */
+  { id: 'cotizador',   nombre: 'Cotizador', sala: 'cotizador', centro: COMUN, color: '#84cc16', look: 'corbata', intervalo: 1800, horario: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:40', hasta: '20:40' } },
   /* Repuestos (app /repuestos de ConsumosCS). Kardex corre 3 veces al día (6:30, 12:30, 17:30): reporta intervalo 3.5 h,
      así que si se salta una lectura sale CAÍDO */
   { id: 'solicitud-repuestos', nombre: 'Solicitud repuestos', sala: 'repuestos', centro: 'Nodus', color: '#34d399', look: 'gorra', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
@@ -246,6 +248,7 @@ const DICE = {
   garantias:   { trabajo: ['CREANDO LLAMADA NDC', 'NC AUTORIZADA', 'SELLADO'], libre: ['ESPERANDO QUE ME CORRAN', 'SIN NDC'], unidad: 'NC' },
   truper:      { trabajo: ['LEYENDO FICHA', 'LLENANDO EXCEL', 'OTRA FICHA MÁS'], libre: ['CATÁLOGO AL DÍA', 'NOS VEMOS EL DÍA 1'], unidad: 'FICHAS' },
   espejo:      { trabajo: ['COPIANDO CSHP', 'MIDIENDO TIEMPOS', 'SIN CARGAR A CSHP', 'TODO SINCRONIZADO'], libre: ['CSHP TRANQUILO', 'COPIA AL DÍA'], unidad: 'LLAMADAS' },
+  cotizador:   { trabajo: ['LEYENDO EXCEL DE BI', 'COMPARANDO PRECIOS', 'SUBIENDO SKUS'], libre: ['PRECIOS AL DÍA', 'ESPERANDO A BI'], unidad: 'SKUS' },
 };
 /* ============================================ */
 

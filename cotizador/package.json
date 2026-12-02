@@ -1,0 +1,15 @@
+{
+  "name": "hpc-cotizador",
+  "private": true,
+  "type": "module",
+  "description": "Robot Cotizador: sube Insumo Cotizador.xlsx (Team BI, SharePoint via OneDrive) a Supabase ConsumosCS",
+  "scripts": {
+    "prueba": "node --env-file=.env cotizador.mjs --prueba",
+    "sync": "node --env-file=.env cotizador.mjs",
+    "completo": "node --env-file=.env cotizador.mjs --completo"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.110.0",
+    "exceljs": "^4.4.0"
+  }
+}

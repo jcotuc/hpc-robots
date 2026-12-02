@@ -9,6 +9,7 @@
 | `correos\` | Envía notificaciones (autoconsumos…) por M365 | "HPC Correos" · L–S 7:00–20:00 · cada 2 min | ConsumosCS + monitor |
 | `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | **Manual** (correr.cmd) | kkzo (garantías) |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios) | "HPC Truper" · día 1 de cada mes 2:00 · 2–3 h | solo monitor |
+| `cotizador\` | Insumo Cotizador.xlsx (Team BI, OneDrive) → tabla `cotizador` | "HPC Cotizador" · todos los días 6:40–20:40 · cada 30 min | ConsumosCS + monitor |
 | `shared\` | Código común (`monitor.mjs`) | — | — |
 | `monitor\` | Dungeon de robots (Vercel, Root Directory = `monitor`) + SQL | — | kkzo |
 

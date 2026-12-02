@@ -42,9 +42,10 @@ const HORARIOS = {
   digitadores: { dias: LS, desde: '06:00', hasta: '22:00' }, correos: { dias: LS, desde: '07:00', hasta: '20:00' },
   'solicitud-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' }, 'despacho-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' },
   'auditor-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' }, kardex: { dias: LS, desde: '06:30', hasta: '18:30' },
+  cotizador: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:40', hasta: '20:40' },
 }
 const NOMBRES = { citas: 'Citas', guias: 'Guías', digitadores: 'Digitadores', correos: 'Correos', garantias: 'Garantías', truper: 'Catálogo Truper',
-  'solicitud-repuestos': 'Solicitud de repuestos', 'despacho-repuestos': 'Despacho de repuestos', 'auditor-repuestos': 'Auditor de repuestos', kardex: 'Kardex (inventario)', espejo: 'Espejo CSHP' }
+  'solicitud-repuestos': 'Solicitud de repuestos', 'despacho-repuestos': 'Despacho de repuestos', 'auditor-repuestos': 'Auditor de repuestos', kardex: 'Kardex (inventario)', espejo: 'Espejo CSHP', cotizador: 'Cotizador' }
 /* Robots que se corren a mano: si no reportan no es falla; solo importa si tienen pendientes esperando */
 /* Robots que corren pocas veces al día: solo están 'caídos' si pasan más de estos minutos sin reportar (kardex: 6:30, 12:30 y 17:30) */
 const LIMITE_MIN = { kardex: 7 * 60 }
