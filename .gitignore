@@ -30,3 +30,12 @@ jefe/_c3.mjs
 # Bóveda Obsidian: estado local de la ventana
 boveda/.obsidian/workspace*.json
 boveda/.trash/
+
+# Espejo CSHP: progreso local de la carga inicial y del barrido
+espejo-cshp/carga.json
+espejo-cshp/estado.json
+.pausa-espejo
+
+# Cotizador: foto y marca locales
+cotizador/foto.json
+cotizador/estado.json

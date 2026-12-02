@@ -175,12 +175,13 @@ const ROBOTS = [
   /* Catálogo Truper (truper/scraper.mjs): corre el día 1 de cada mes, 2–3 h. manual = entre meses no reportar no es falla.
      El Jefe calcula su carga: 1 si falta el catálogo del mes, 0 si ya está (→ cafetería) */
   { id: 'truper',      nombre: 'Catálogo Truper', sala: 'catalogo', centro: COMUN, manual: true, color: '#f97316', look: 'casco', intervalo: 600 },
+  /* Espejo CSHP (espejo-cshp/espejo.mjs): copia CSHP (SQL, solo lectura) a ConsumosCS. La pared grafica los ms de cada ciclo (espejo_ciclos, kkzo) */
+  { id: 'espejo',      nombre: 'Espejo CSHP', sala: 'espejo', centro: COMUN, color: '#22d3ee', look: 'lentes', intervalo: 300, horario: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:00', hasta: '21:00' } },
   /* Repuestos (app /repuestos de ConsumosCS). Kardex corre 3 veces al día (6:30, 12:30, 17:30): reporta intervalo 3.5 h,
      así que si se salta una lectura sale CAÍDO */
   { id: 'solicitud-repuestos', nombre: 'Solicitud repuestos', sala: 'repuestos', centro: 'Nodus', color: '#34d399', look: 'gorra', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
   { id: 'despacho-repuestos',  nombre: 'Despacho repuestos',  sala: 'repuestos', centro: 'Nodus', color: '#a3e635', look: 'casco', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
-  { id: 'auditor-repuestos',   nombre: 'Auditor repuestos',   sala: 'repuestos', centro: 'Nodus', retirado: true,   // retirado (dic-2026): ya no se usa; para volverlo a mostrar, quitar retirado
-    color: '#e879f9', look: 'lentes', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
+  { id: 'auditor-repuestos',   nombre: 'Auditor repuestos',   sala: 'repuestos', centro: 'Nodus', color: '#e879f9', look: 'lentes', horario: { dias: LS, desde: '06:00', hasta: '22:00' } },
   { id: 'kardex',              nombre: 'Kardex inventario',   sala: 'kardex',    centro: 'Nodus', color: '#38bdf8', look: 'corbata', horario: { dias: LS, desde: '06:30', hasta: '18:30' } },
   // { id: 'mimo', nombre: 'MiMo', sala: 'recepcion', color: '#fb923c', horario: { dias: LS, desde: '05:55', hasta: '20:25' } },
 ];
@@ -244,6 +245,7 @@ const DICE = {
   correos:     { trabajo: ['ENVIANDO', 'SOBRE EN CAMINO', 'AL BUZÓN'], libre: ['COLA VACÍA', 'SIN CORREOS'], unidad: 'CORREOS' },
   garantias:   { trabajo: ['CREANDO LLAMADA NDC', 'NC AUTORIZADA', 'SELLADO'], libre: ['ESPERANDO QUE ME CORRAN', 'SIN NDC'], unidad: 'NC' },
   truper:      { trabajo: ['LEYENDO FICHA', 'LLENANDO EXCEL', 'OTRA FICHA MÁS'], libre: ['CATÁLOGO AL DÍA', 'NOS VEMOS EL DÍA 1'], unidad: 'FICHAS' },
+  espejo:      { trabajo: ['COPIANDO CSHP', 'MIDIENDO TIEMPOS', 'SIN CARGAR A CSHP', 'TODO SINCRONIZADO'], libre: ['CSHP TRANQUILO', 'COPIA AL DÍA'], unidad: 'LLAMADAS' },
 };
 /* ============================================ */
 
@@ -308,6 +310,17 @@ function actualizarUbicaciones() {
     viajes.push({ ruta, largo, t0: performance.now(), dur: Math.max(3000, largo / 45 * 1000), color: meta(k.split('|')[0]).color, look: meta(k.split('|')[0]).look, carga: quiere === 'cafe' ? null : 'papel', llamada: null,
       fin: () => { u.lugar = quiere; u.viajando = false; } });
   });
+}
+let espejo = { ciclos: [], control: null };   // monitor en vivo del Espejo CSHP (kkzo: espejo_ciclos / espejo_control)
+let sbCliente = null;
+const ESPEJO_LIMITE = 5000;                     // = LIMITE_MS del robot: arriba de esto frena
+const colorMs = ms => ms == null ? '#ef4444' : ms > ESPEJO_LIMITE ? '#ef4444' : ms > 3000 ? '#f59e0b' : '#22c55e';
+async function pausarEspejo(ev) {
+  ev?.stopPropagation();
+  if (DEMO || !sbCliente) return;
+  if (!confirm('¿Pausar el Espejo CSHP? Deja de consultar CSHP en su siguiente ciclo. Reanudarlo es solo con SQL en Supabase.')) return;
+  const { error } = await sbCliente.rpc('espejo_pausar', { p_motivo: 'Pausado desde el dungeon' });
+  if (error) console.log('No se pudo pausar: ' + error.message);
 }
 let hallazgos = [];          // jefe_hallazgos abiertos
 let aprendizaje = [];        // jefe_aprendizaje: causas que el Jefe ya conoce (más repetidas primero)
@@ -1619,6 +1632,34 @@ function salaCatalogo(q, s, est, t, col) {
   return r;
 }
 
+function salaEspejo(q, s, est, t, col) {
+  // pared: gráfica de los últimos ciclos (ms que tardó CSHP). Verde < 3 s, ámbar < 5 s, rojo = freno / error
+  const G0 = { x: 100, y: 28, w: 78, h: 46 };
+  px(G0.x - 2, G0.y - 2, G0.w + 4, G0.h + 4, '#0b1220'); px(G0.x, G0.y, G0.w, G0.h, '#0f172a');
+  const lim = G0.y + G0.h - Math.round(G0.h * ESPEJO_LIMITE / 8000);
+  for (let x = G0.x; x < G0.x + G0.w; x += 4) px(x, lim, 2, 1, '#ef4444');          // línea del límite (5 s)
+  const cs = espejo.ciclos.slice(-19);
+  cs.forEach((c, i) => {
+    const h = c.ms == null ? G0.h : Math.max(2, Math.min(G0.h, Math.round(G0.h * c.ms / 8000)));
+    px(G0.x + 2 + i * 4, G0.y + G0.h - h, 3, h, colorMs(c.ms));
+  });
+  const u = espejo.ciclos.at(-1), pausa = espejo.control?.pausado;
+  texto(pausa ? 'PAUSADO' : u ? (u.ms == null ? 'ERROR' : (u.ms / 1000).toFixed(1) + ' S') : '—', G0.x + G0.w / 2, G0.y + 9, 5, pausa ? '#fca5a5' : u ? colorMs(u.ms) : '#94a3b8', true);
+  texto(u?.intervalo_seg ? `C/${u.intervalo_seg} S` : 'CSHP', G0.x + G0.w / 2, G0.y + G0.h + 9, 3, '#a5f3fc', true);
+  // servidor CSHP (rack) a la izquierda, con luces que parpadean cuando trabaja
+  px(14, 34, 26, 44, '#1f2937'); px(16, 36, 22, 40, '#111827');
+  for (let i = 0; i < 5; i++) { px(18, 39 + i * 7, 18, 5, '#374151'); px(32, 40 + i * 7, 2, 2, est === 'trabajando' && ((t / 200 + i) | 0) % 2 ? '#22c55e' : '#065f46'); }
+  texto('CSHP', 27, 86, 3, '#cbd5e1', true);
+  if (pausa) { px(12, 52, 30, 8, '#7f1d1d'); texto('PAUSA', 27, 58, 3, '#fecaca', true); }
+  escritorio(50, 62, 38); compu(59, 46, est, t, !pausa);
+  let r = { x: 68, y: 80, accion: 'pie', f: 0 };
+  if (est === 'trabajando' && !pausa) r = ruta(t + q.fase, [68, 80], [
+    { hacer: 'teclear', ms: 2600 }, { ir: [30, 80], ms: 1100 }, { hacer: 'tomar', ms: 600 }, { ir: [68, 80], ms: 1100, carga: 'papel' },
+    { hacer: 'teclear', ms: 1800 }, { ir: [138, 82], ms: 1300 }, { hacer: 'archivar', ms: 700 }, { ir: [68, 80], ms: 1300 },
+  ]);
+  return r;
+}
+
 function salaGenerica(q, s, est, t) {
   escritorio(70, 60, 40); compu(80, 44, est, t, true);
   return { x: 90, y: 78, accion: est === 'trabajando' ? 'teclear' : 'pie', f: 0 };
@@ -1705,6 +1746,7 @@ function dibujarCuarto1(q, t) {
   else if (m.sala === 'cafeteria') r = salaCafeteria(q, t);
   else if (m.sala === 'garantia') r = salaGarantia(q, s, est, t, m.color);
   else if (m.sala === 'catalogo') r = salaCatalogo(q, s, est, t, m.color);
+  else if (m.sala === 'espejo') r = salaEspejo(q, s, est, t, m.color);
   else r = salaGenerica(q, s, est, t);
 
   if (fuera) {   // letrero: se fue a la cafetería
@@ -1823,7 +1865,10 @@ function renderCards() {
     if (!m.global || m.sala === 'jefatura') cnt[e]++;
     const rs = resumenDe(k), cg = cargaDe(k);
     const p = prevEst.get(k); if (p && p !== e && (e === 'error' || e === 'caido')) sonar(e); prevEst.set(k, e);
-    const det = e === 'caido' ? `Sin reportar desde ${s ? hhmm(s.last_seen) : '—'} (esperado cada ${Math.round((s?.intervalo_seg || 180) / 60)} min)`
+    const ue = id === 'espejo' ? espejo.ciclos.at(-1) : null;
+    const detEspejo = id === 'espejo' && (e === 'trabajando' || e === 'esperando') && ue
+      ? `${espejo.control?.pausado ? 'PAUSADO (' + (espejo.control.motivo || '') + ') · ' : ''}Último ciclo ${ue.ms == null ? 'ERROR: ' + (ue.error || '') : ue.ms + ' ms'} · ${ue.llamadas ?? 0} llamadas · cada ${ue.intervalo_seg ?? '—'} s · ${hace(ue.creado)}` : null;
+    const det = detEspejo ? detEspejo : e === 'caido' ? `Sin reportar desde ${s ? hhmm(s.last_seen) : '—'} (esperado cada ${Math.round((s?.intervalo_seg || 180) / 60)} min)`
       : id === 'garantias' && hoyDeBase('garantias') ? `Hoy ${hoyDeBase('garantias').hoy} NC${hoyDeBase('garantias').ultima ? ' · última ' + hhmm(hoyDeBase('garantias').ultima) : ' · aún no lo corren'}${!s || Date.now() - new Date(s.last_seen) > 86400000 ? ' · ⚠ no reporta (¿app vieja?)' : ''}${cg?.pendientes > 0 ? ` · ${cg.pendientes} NDC pend.` : ''}`
       : m.manual && e === 'esperando' && cg?.pendientes > 0 ? (id === 'garantias' ? `${cg.pendientes} NDC por sincronizar · se corre a mano (correr.cmd)` : cg.detalle)
       : e === 'libre' ? `Sin pendientes${cg?.detalle ? ' (' + cg.detalle + ')' : ''} · descansando en la cafetería`
@@ -1837,6 +1882,12 @@ function renderCards() {
       <div class="row meta"><span>${esGrupo(k) ? `${subKeys(k).length} centro(s) · un cuarto` : `${esc(m.global ? 'Todos los centros' : centroDe(k))} · PC: ${esc(String(pc).replace(/ · .*$/, ''))}`}${s?.version ? ' · v' + esc(s.version) : ''}</span><span>${hace(s?.last_seen)}</span></div>
       <div class="det" title="${esc(det)}">${esc(det)}</div>
       ${s?.ultimo_error && e === 'error' ? `<div class="err-txt" title="${esc(s.ultimo_error)}">Último error: ${esc(s.ultimo_error)}</div>` : ''}
+      ${id === 'espejo' ? (() => { const cs = espejo.ciclos.slice(-40), v = cs.filter(c => c.ms != null).map(c => c.ms);
+        const prom = v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null, max = v.length ? Math.max(...v) : null;
+        return `<div class="areas"><div class="area" style="gap:1px;align-items:flex-end;height:34px">${cs.map(c => `<span title="${esc(hhmm(c.creado) + ' · ' + (c.ms ?? 'error') + ' ms' + (c.freno ? ' · FRENO' : ''))}" style="display:inline-block;width:5px;height:${c.ms == null ? 32 : Math.max(2, Math.min(32, Math.round(32 * c.ms / 8000)))}px;background:${colorMs(c.ms)}"></span>`).join('')}</div>
+          <div class="area"><span>Promedio <b>${prom ?? '—'} ms</b></span><span>Máx <b style="color:${colorMs(max)}">${max ?? '—'} ms</b></span><span>Frenos <b style="color:var(--gold)">${cs.filter(c => c.freno).length}</b></span><span class="meta">límite ${ESPEJO_LIMITE} ms</span></div>
+          ${espejo.control?.pausado ? `<div class="area"><b style="color:var(--err)">⏸ Pausado</b><span class="meta">reanudar: update espejo_control set pausado=false where id=1</span></div>`
+            : DEMO ? '' : `<div class="area"><button onclick="pausarEspejo(event)" style="cursor:pointer;background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;border-radius:6px;padding:3px 10px;font:inherit">⏸ Pausar Espejo</button></div>`}</div>`; })() : ''}
       ${m.global ? '' : `<div class="stats"><span>Hoy OK <b style="color:var(--ok)">${rs.ok_hoy}</b></span><span>Errores <b style="color:var(--err)">${rs.errores_hoy}</b></span></div>`}
       ${esGrupo(k) ? `<div class="areas">${subKeys(k, true).map(x => { const r = resumen.get(x) || {}, ex = estadoVista(x), sx = status.get(x); return `
         <div class="area"><span class="dot" style="background:${ESTADOS[ex].c}"></span><b>${esc(sx.centro || x.split('|')[1])}</b>
@@ -1941,6 +1992,7 @@ pintarBoton();
 /* ---------- Datos: Supabase ---------- */
 async function initSupabase() {
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sbCliente = sb;
   const conAreas = ROBOTS.filter(r => r.areas).map(r => r.id);
   const cargar = async () => {
     const [st, rs, ev, hoy] = await Promise.all([
@@ -1959,8 +2011,16 @@ async function initSupabase() {
       if (e.created_at >= ini && (e.tipo === 'ok' || conAreas.includes(e.robot))) contarEvento(e);
       else if (e.tipo === 'ok' && e.llamada) contarEvento({ ...e, robot: e.robot, mensaje: e.mensaje, _soloFlujo: true });
     });
-    await cargarHallazgos(); await cargarCarga();
+    await cargarHallazgos(); await cargarCarga(); await cargarEspejo();
     ultimaFirma = ''; quizasLayout(); renderCards(); renderLog();
+  };
+  const cargarEspejo = async () => {
+    const [c, k] = await Promise.all([
+      sb.from('espejo_ciclos').select('*').order('creado', { ascending: false }).limit(40),
+      sb.from('espejo_control').select('*').eq('id', 1).maybeSingle(),
+    ]);
+    if (!c.error) espejo.ciclos = (c.data || []).reverse();
+    if (!k.error) espejo.control = k.data;
   };
   const cargarCarga = async () => {
     const { data, error } = await sb.from('robot_carga').select('*');
@@ -1992,6 +2052,11 @@ async function initSupabase() {
       if (p.new.tipo === 'ok') sonar('ok'); if (p.new.tipo === 'error') sonar('error');
       renderLog(); recargarResumen();
     })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'espejo_ciclos' }, p => {
+      espejo.ciclos.push(p.new); espejo.ciclos = espejo.ciclos.slice(-40);
+      if (p.new.freno || p.new.error) sonar('error'); renderCards();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'espejo_control' }, p => { if (p.new) espejo.control = p.new; renderCards(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'robot_carga' }, async () => { await cargarCarga(); renderCards(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'jefe_hallazgos' }, async p => {
       if (p.eventType === 'INSERT') { campana = performance.now(); reaccionar('nuevo'); if (p.new?.severidad === 'alta') sonar('error'); }
@@ -2019,9 +2084,12 @@ function initDemo() {
     { robot: 'correos',     pc: 'HPCLPJCOTUC',    estado: 'trabajando', llamada: '89DC279B', detalle: 'Enviando autoconsumo_solicitud', intervalo_seg: 120 },
     { robot: 'garantias',   pc: 'HPCPCGARANTIAS', estado: 'trabajando', llamada: 'LLS21-559900', detalle: 'NDC cliente C1042', intervalo_seg: 1800 },
     { robot: 'truper',      pc: 'HPCLPJCOTUC',    estado: 'trabajando', llamada: '17534', detalle: 'Fichas 9840/15191 · 0 errores', intervalo_seg: 600 },
+    { robot: 'espejo',      pc: 'HPCLPJCOTUC',    centro: COMUN, estado: 'trabajando', detalle: 'Ciclo 2647 ms · 12 llamadas · cada 300 s', intervalo_seg: 300 },
     { robot: 'digitadores', pc: 'HPCLPJCOTUC · Zona 4', centro: 'Zona 4', estado: 'esperando', detalle: '2 digitadas', intervalo_seg: 180 },
     { robot: 'digitadores', pc: 'HPCLPJCOTUC · Cobán', centro: 'Cobán', estado: 'esperando', detalle: 'Sin llamadas de Garantía en este centro', intervalo_seg: 180 },
   ];
+  espejo.ciclos = Array.from({ length: 30 }, (_, i) => ({ creado: iso(now - (30 - i) * 300000), ms: i === 22 ? 5600 : 1800 + ((i * 7919) % 1500), llamadas: (i * 3) % 14, intervalo_seg: i === 22 ? 600 : 300, freno: i === 22 }));
+  espejo.control = { pausado: false };
   base.unshift({ robot: 'jefe', pc: 'HPCLPJCOTUC', estado: 'esperando', detalle: 'Todo en orden', intervalo_seg: 300 });
   base.forEach(b => status.set(key(b.robot, b.pc), { ...b, version: '1.0', last_seen: iso(now) }));
   base.forEach((b, i) => resumen.set(key(b.robot, b.pc), { ok_hoy: 3 + i * 2, errores_hoy: i === 2 ? 1 : 0 }));

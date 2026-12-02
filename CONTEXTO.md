@@ -130,7 +130,9 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Primer robot que lee CSHP por **SQL** (los demás usan la web). Usuario `CADENA\jcotuc`: db_datareader, sin escritura. Escribir en CSHP sigue siendo SOLO por la web (robots Playwright).
 - ConsumosCS: `cshp_llamadas`, `cshp_llamadas_log`, `cshp_status`, `cshp_centros`, `cshp_sync_estado` (marca del log), `cshp_refrescar` (botón Actualizar), vista `cshp_conteo_status`, RPC `cshp_tracking(llamada, teléfono|NIT)` para clientes (anon, sin comentario).
 - Roadmap: 1) espejo · 2) pantalla técnicos en Servicio para Crecer · 3) tracking clientes · 4) cola de acciones (crear llamada / cambiar status) que ejecutan robots Playwright.
-- Pendiente: agregarlo a `ROBOTS` en `monitor\index.html` y a `NOMBRES` en `jefe\revisar.mjs`.
+- Contramedidas (2-dic-2026, tras caída del taller el 1-dic ~11:00, causa sin confirmar): MAXDOP 1, DEADLOCK_PRIORITY LOW, LOCK_TIMEOUT 3 s, NOLOCK, timeout 30 s, freno (>5 s duplica intervalo; 3 seguidas = pausa), horario 6–21, carga inicial bloqueada 6–20 h, SYNC_SEG=300, barrido 30 días.
+- Pausar: archivo `hpc-robots\.pausa-espejo`, `cshp_sync_estado.pausado` (ConsumosCS) o `espejo_control.pausado` (kkzo, botón ⏸ del dungeon; reanudar solo por SQL).
+- Monitor en vivo: cada ciclo → `espejo_ciclos` (kkzo, `monitor/12_espejo_monitor.sql`); el dungeon (nivel Común, sala `espejo`) grafica ms por ciclo (verde <3 s, ámbar <5 s, rojo freno/error) y la tarjeta muestra promedio/máx/frenos.
 
 ## Mover robots de PC: `instalar-pc.ps1` (raíz del repo)
 - PC nueva: `.\instalar-pc.ps1 -Robots a,b,c` (git pull, npm/pip, Playwright, revisa .env, Outlook, Ollama, RAM) → en la anterior `-Apagar` → en la nueva `-Programar`.
