@@ -39,7 +39,7 @@ async function registrarCiclo(c) {
   if (!kk) return
   try { await kk.from('espejo_ciclos').insert({ pc: PC, ...c }) } catch {}
 }
-const MODO_SYNC = !arg('--diagnostico') && !arg('--carga-inicial') && !arg('--llamada')
+const MODO_SYNC = !['--diagnostico', '--carga-inicial', '--llamada', '--diag-clientes', '--recompletar-clientes'].some(arg)
 const mon = crearMonitor('espejo', { intervaloSeg: 300, activo: MODO_SYNC && process.env.AMBIENTE === 'prod' })
 
 // ---------- bitácora ----------
@@ -56,11 +56,14 @@ const txt = (v) => (v == null ? null : String(v).trim() || null)
 const trozos = (a, n) => { const r = []; for (let i = 0; i < a.length; i += n) r.push(a.slice(i, i + n)); return r }
 const unicos = (a, k) => [...new Map(a.map((x) => [k(x), x])).values()]
 
+// Código de cliente comercial = Cod_Socio de CSHP (socio SAP: HPC, HPT, HPCN, HPTV, HPR...).
+// Diagnóstico 2-dic-2026: coincide 100 % con clientedescuento. El código interno de CSHP (HPCS, Cod_ClienteCS) va en cod_cliente_cs.
+const codigoCliente = (r) => txt(r.Cod_Socio)?.toUpperCase() || null
 const filaLlamada = (r) => ({
   num_documento: r.Num_Documento, cod_tipo: r.Cod_Tipo ?? null, cod_empresa: txt(r.Cod_Empresa), doc_sap: txt(r.DocSAP),
   fecha: iso(r.Fecha), fecha_reg: iso(r.FechaReg), fecha_recep: iso(r.FechaRecep), fecha_cierre: iso(r.FechaCierre),
   cod_centro: txt(r.Cod_Centro), cod_status: txt(r.Cod_Status), sku: txt(r.SKU), articulo: txt(r.Articulo),
-  cantidad: r.Cantidad == null ? null : Number(r.Cantidad), cod_cliente: txt(r.Cod_ClienteCS), cliente_nombre: txt(r.ClienteNombre),
+  cantidad: r.Cantidad == null ? null : Number(r.Cantidad), cod_cliente: codigoCliente(r), cod_cliente_cs: txt(r.Cod_ClienteCS), cod_socio: txt(r.Cod_Socio), cliente_nombre: txt(r.ClienteNombre),
   nit: txt(r.NIT), telefono: txt(r.Telefono), origen: txt(r.Origen), tipo_ingreso: txt(r.TipoIngreso), cod_tipologia: txt(r.Cod_Tipologia),
   ubic_tecnico: txt(r.ID_UbicTecnico), reingreso: r.Reingreso == null ? null : ['V', 'TRUE', '1'].includes(String(r.Reingreso).toUpperCase()),
   reclamo_hh: txt(r.ReclamoHH), modo_reparacion: txt(r.ModoReparacion), t_guia_recep: txt(r.TGuiaRecep), guia_recep: txt(r.GuiaRecep),
@@ -82,8 +85,16 @@ async function subir(tabla, filas, conflicto) {
     }
   }
 }
+// Mientras no se corra sql\04_cod_cliente.sql, no manda las columnas nuevas (así la sincronización no se cae)
+let colsNuevas = null
+async function hayColsNuevas() {
+  if (colsNuevas === null) { const { error } = await sb.from('cshp_llamadas').select('cod_socio').limit(1); colsNuevas = !error; if (error) log('AVISO: falta correr sql\\04_cod_cliente.sql (cod_cliente_cs / cod_socio)') }
+  return colsNuevas
+}
+const limpiar = (f) => (colsNuevas ? f : (({ cod_cliente_cs, cod_socio, ...x }) => x)(f))
 async function guardar({ llamadas = [], log: lg = [] }) {
-  const L = unicos(llamadas.map(filaLlamada), (x) => x.num_documento)
+  await hayColsNuevas()
+  const L = unicos(llamadas.map(filaLlamada).map(limpiar), (x) => x.num_documento)
   const G = unicos(lg.filter((x) => x.Idx != null).map(filaLog), (x) => `${x.num_documento}|${x.idx}`)
   await subir('cshp_llamadas', L, 'num_documento')
   await subir('cshp_llamadas_log', G, 'num_documento,idx')
@@ -168,6 +179,60 @@ async function cargaInicial() {
   await estadoSync({ marca_log: marca, ultima_sync: new Date().toISOString(), error: null })
   try { unlinkSync(archivo) } catch {}
   log(`--- Carga inicial terminada: ${total.llamadas} llamadas, ${total.log} movimientos. Ya puedes programar la tarea.`)
+}
+
+async function todos(tabla, cols) {
+  const out = []
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await sb.from(tabla).select(cols).range(i, i + 999)
+    if (error) throw new Error(`${tabla}: ${error.message}`)
+    out.push(...data); if (data.length < 1000) break
+  }
+  return out
+}
+
+async function diagClientes() {
+  log('Diagnóstico de cod_cliente (no escribe nada)')
+  const { ejemplo, recientes, columnas } = await cshp.diagClientes()
+  console.log('\nLLS21-569520 en CSHP:'); console.table(ejemplo)
+  console.log('Columnas tipo socio/SAP en CSHP:'); console.table(columnas)
+  const muestra = await sb.from('clientedescuento').select('*').limit(1)
+  if (muestra.error) throw new Error('clientedescuento: ' + muestra.error.message)
+  const cols = Object.keys(muestra.data[0] || {}); log(`clientedescuento columnas: ${cols.join(', ')}`)
+  const conNit = cols.includes('nit')
+  const desc = await todos('clientedescuento', conNit ? 'cod_cliente, nit' : 'cod_cliente')
+  const codigos = new Set(desc.map((d) => String(d.cod_cliente || '').trim().toUpperCase()))
+  const nits = new Set(conNit ? desc.map((d) => String(d.nit || '').replace(/[^0-9A-Z]/gi, '').toUpperCase()).filter(Boolean) : [])
+  const U = (v) => String(v || '').trim().toUpperCase()
+  const n = recientes.length, pct = (k) => `${k} (${((k * 100) / Math.max(1, n)).toFixed(1)} %)`
+  const pref = (v) => (U(v) ? U(v).replace(/\d.*$/, '') || '(numérico)' : '(vacío)')
+  const cuenta = (f) => Object.entries(recientes.reduce((a, r) => ((a[f(r)] = (a[f(r)] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8)
+  log(`Llamadas últimos 30 días: ${n} · clientedescuento: ${codigos.size} códigos`)
+  log(`Prefijos Cod_Socio: ${cuenta((r) => pref(r.Cod_Socio)).map(([k, v]) => `${k}=${v}`).join(' · ')}`)
+  log(`Prefijos Cod_ClienteCS: ${cuenta((r) => pref(r.Cod_ClienteCS)).map(([k, v]) => `${k}=${v}`).join(' · ')}`)
+  log(`Coinciden con clientedescuento → Cod_Socio: ${pct(recientes.filter((r) => codigos.has(U(r.Cod_Socio))).length)}`)
+  log(`                               → Cod_ClienteCS: ${pct(recientes.filter((r) => codigos.has(U(r.Cod_ClienteCS))).length)}`)
+  log(`                               → Cod_ClienteCS con HPCS→HPC: ${pct(recientes.filter((r) => codigos.has(U(r.Cod_ClienteCS).replace(/^HPCS/, 'HPC'))).length)}`)
+  log(`                               → regla nueva (Cod_Socio): ${pct(recientes.filter((r) => codigos.has(codigoCliente(r) || '')).length)}`)
+  if (conNit) log(`                               → por NIT: ${pct(recientes.filter((r) => nits.has(String(r.NIT || '').replace(/[^0-9A-Z]/gi, '').toUpperCase())).length)}`)
+  log(`Sin código de cliente: ${pct(recientes.filter((r) => !codigoCliente(r)).length)}`)
+}
+
+// Completa cod_cliente / cod_cliente_cs / cod_socio en lo ya copiado: abiertas primero, luego el resto
+async function recompletarClientes() {
+  const h = new Date().getHours()
+  if (h >= 6 && h < 20 && !arg('--forzar')) { log('Recompletar BLOQUEADO en horario de taller (6:00-20:00). Córrelo de noche o usa --forzar.'); return }
+  const d = new Date(); d.setMonth(d.getMonth() - CARGA_MESES); d.setDate(1)
+  const filas = await cshp.codigosCliente(d.toISOString().slice(0, 10) + 'T00:00:00.000')   // 1 recorrido, solo 4 columnas
+  const ya = new Set((await todos('cshp_llamadas', 'num_documento')).map((x) => x.num_documento))
+  const lista = filas.filter((r) => ya.has(r.Num_Documento))
+    .sort((a, b) => (a.Cod_Status === '-1') - (b.Cod_Status === '-1'))           // abiertas primero
+    .map((r) => ({ num_documento: r.Num_Documento, cod_cliente: codigoCliente(r), cod_cliente_cs: txt(r.Cod_ClienteCS), cod_socio: txt(r.Cod_Socio) }))
+  if (!(await hayColsNuevas())) { log('ERROR: corre primero sql\\04_cod_cliente.sql'); return }
+  log(`Recompletar: ${lista.length} llamadas (${lista.filter((x) => x.cod_cliente).length} con código de cliente)`)
+  let hechas = 0
+  for (const t of trozos(lista, LOTE_SUPA)) { await subir('cshp_llamadas', t, 'num_documento'); hechas += t.length; if (hechas % 10000 < LOTE_SUPA) log(`  ${hechas}/${lista.length}`) }
+  log(`--- Recompletar terminado: ${hechas} llamadas`)
 }
 
 async function unaLlamada(texto) {
@@ -259,10 +324,11 @@ async function sincronizar() {
         if (lentos === 0 && (!local.barrido || Date.now() - local.barrido > BARRIDO_MIN * 60000)) {
           const ab = await cshp.abiertasDesde(restar(ahoraGT(), BARRIDO_DIAS * 86400))
           // solo sube las que de verdad cambiaron (no despierta Realtime ni escribe miles de filas iguales)
-          const CAMPOS = ['doc_sap', 'cod_status', 'cod_centro', 'ubic_tecnico', 'guia_recep', 'guia_envio', 'fecha_cierre', 'cod_razon_cierre', 'resolucion', 'sku']
+          const CAMPOS = ['cod_cliente', 'doc_sap', 'cod_status', 'cod_centro', 'ubic_tecnico', 'guia_recep', 'guia_envio', 'fecha_cierre', 'cod_razon_cierre', 'resolucion', 'sku']
           const igual = (a, b) => (a == null || a === '' ? null : String(a)) === (b == null || b === '' ? null : String(b))
           let cambiadas = 0
-          for (const t of trozos(unicos(ab.map(filaLlamada), (x) => x.num_documento), 300)) {
+          await hayColsNuevas()
+          for (const t of trozos(unicos(ab.map(filaLlamada).map(limpiar), (x) => x.num_documento), 300)) {
             const { data: hay } = await sb.from('cshp_llamadas').select(['num_documento', ...CAMPOS].join(',')).in('num_documento', t.map((x) => x.num_documento))
             const m = new Map((hay || []).map((x) => [x.num_documento, x]))
             const sube = t.filter((x) => { const y = m.get(x.num_documento); return !y || CAMPOS.some((c) => c === 'fecha_cierre'
@@ -303,6 +369,8 @@ try {
   if (arg('--diagnostico')) await diagnostico()
   else if (arg('--carga-inicial')) await cargaInicial()
   else if (arg('--llamada')) await unaLlamada(valor('--llamada') || '')
+  else if (arg('--diag-clientes')) await diagClientes()
+  else if (arg('--recompletar-clientes')) await recompletarClientes()
   else await sincronizar()
 } catch (e) {
   log(`ERROR: ${e?.message || e}`)

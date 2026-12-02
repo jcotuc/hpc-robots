@@ -28,7 +28,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | PC de oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots`), token | **manual** (`correr.cmd` / `npm.cmd run prod`) | kkzo |
 | `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
-| `cotizador\` | Insumo Cotizador.xlsx de Team BI (OneDrive) → `cotizador` | HPCLPJCOTUC | HPC Cotizador, c/30 min 6:40–20:40 | ConsumosCS |
+| `cotizador\` | Excel de Team BI (OneDrive) → `cotizador` + `clientedescuento` | HPCLPJCOTUC | HPC Cotizador, c/30 min 6:40–20:40 | ConsumosCS |
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
 | `monitor\` | Dungeon (dashboard) + SQL del monitor | Vercel | — | kkzo |
@@ -133,6 +133,7 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Roadmap: 1) espejo · 2) pantalla técnicos en Servicio para Crecer · 3) tracking clientes · 4) cola de acciones (crear llamada / cambiar status) que ejecutan robots Playwright.
 - Contramedidas (2-dic-2026, tras caída del taller el 1-dic ~11:00, causa sin confirmar): MAXDOP 1, DEADLOCK_PRIORITY LOW, LOCK_TIMEOUT 3 s, NOLOCK, timeout 30 s, freno (>5 s duplica intervalo; 3 seguidas = pausa), horario 6–21, carga inicial bloqueada 6–20 h, SYNC_SEG=300, barrido 30 días.
 - Pausar: archivo `hpc-robots\.pausa-espejo`, `cshp_sync_estado.pausado` (ConsumosCS) o `espejo_control.pausado` (kkzo, botón ⏸ del dungeon; reanudar solo por SQL).
+- `cod_cliente` = `Cod_Socio` de CSHP (código comercial/socio SAP: HPC, HPT, HPCN, HPTV, HPR…), coincide 100 % con `clientedescuento` (la app de Llamadas lo usa para el precio cliente de canjes). `cod_cliente_cs` = HPCS interno de CSHP; `cod_socio` = valor original. Diagnóstico: `--diag-clientes`; recompletar: `--recompletar-clientes --forzar`.
 - Monitor en vivo: cada ciclo → `espejo_ciclos` (kkzo, `monitor/12_espejo_monitor.sql`); el dungeon (nivel Común, sala `espejo`) grafica ms por ciclo (verde <3 s, ámbar <5 s, rojo freno/error) y la tarjeta muestra promedio/máx/frenos.
 
 ## Mover robots de PC: `instalar-pc.ps1` (raíz del repo)
@@ -146,4 +147,5 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - SharePoint `TeamBI153 › Fuentes de Información › Centro de Servicio › Insumo Cotizador` → acceso directo en OneDrive: `C:\Users\jcotuc\OneDrive - HPC\Team BI - Insumo Cotizador\Insumo Cotizador.xlsx` (`EXCEL_RUTA`). Sin Azure.
 - Solo sube SKUs nuevos/cambiados (`foto.json` local); los que ya no vienen → `en_reporte=false`. ~82 mil SKUs (SKU = llave, texto). Precios con IVA; DescuentoHH tal cual (Y/N).
 - ConsumosCS: `cotizador`, `cotizador_historial` (trigger: costo, precios, descontinuado, descuento_hh, en_reporte; cantidades NO), `cotizador_sync_log`, vista `cotizador_vista` (sin costo, `authenticated`). SQL: `cotizador\sql\01_cotizador.sql`.
+- 2.º archivo (mismo robot, misma carpeta): `Insumo Cotizador_ClienteDescuento.xlsx` → `clientedescuento` (~52.8 mil clientes: cod_cliente tal cual SAP, cliente, tipo_cliente, descuento_total en fracción 0.025 = 2.5 %). Historial `clientedescuento_historial`; lectura para `authenticated`. SQL `cotizador\sql\02_clientedescuento.sql`. La lógica de descuento la hace Joshua en Lovable. Fuentes independientes: si una falla, la otra sigue; foto/estado propios (`*-clientedescuento.json`).
 - Excel con más de `VIEJO_HORAS` (30) sin actualizarse → robot en ERROR → el Jefe avisa. Si BI cambia columnas, el robot se detiene sin subir nada.

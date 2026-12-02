@@ -58,7 +58,7 @@ const SELECT_LLAMADA = `
 SELECT ls.Num_Documento, ls.Cod_Tipo, ls.Cod_Empresa, ls.DocSAP,
        ${F('ls.Fecha')} AS Fecha, ${F('ls.FechaReg')} AS FechaReg, ${F('ls.FechaRecep')} AS FechaRecep, ${F('ls.FechaCierre')} AS FechaCierre,
        ls.Cod_Centro, CAST(ls.Cod_Status AS nvarchar(20)) AS Cod_Status, ls.SKU, art.Nombre AS Articulo, ls.Cantidad,
-       ls.Cod_ClienteCS, COALESCE(NULLIF(ls.Nombre, ''), cl.Nombre) AS ClienteNombre,
+       ls.Cod_ClienteCS, ls.Cod_Socio, COALESCE(NULLIF(ls.Nombre, ''), cl.Nombre) AS ClienteNombre,
        COALESCE(NULLIF(ls.NIT, ''), cl.NIT) AS NIT, COALESCE(NULLIF(ls.Telefono, ''), cl.Telefono) AS Telefono,
        ls.Origen, ls.TipoIngreso, ls.Cod_Tipologia, ls.ID_UbicTecnico, ls.Reingreso, ls.ReclamoHH, ls.ModoReparacion,
        ls.TGuiaRecep, ls.GuiaRecep, ls.TGuiaEnvio, ls.GuiaEnvio, ls.Cod_RazonCierre,
@@ -181,4 +181,23 @@ export async function diagnostico() {
   await nuevasLlamadas(hace)
   const msReg = Date.now() - t1
   return { sinLog: sinLog[0], indices, dupLlamada: dupLlamada[0].n, dupLog: dupLog[0].n, abiertas: abiertas[0], cambios: cambios.length, msLog, msReg }
+}
+
+/** Diagnóstico de código de cliente: de dónde sale el HPC###### (solo lectura, liviano) */
+export async function diagClientes() {
+  const ejemplo = await q(`SELECT Num_Documento, Cod_Socio, Cod_ClienteCS, Nombre, NIT, Cod_Centro, TipoIngreso, Origen
+                           FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK) WHERE Num_Documento = @n`, { n: 'LLS21-569520' })
+  const recientes = await q(`SELECT Num_Documento, Cod_Socio, Cod_ClienteCS, NIT
+                             FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK) WHERE FechaReg >= DATEADD(DAY, -30, GETDATE())`)
+  const columnas = await q(`SELECT TABLE_NAME, COLUMN_NAME FROM CSHP.INFORMATION_SCHEMA.COLUMNS
+                            WHERE COLUMN_NAME LIKE '%Socio%' OR COLUMN_NAME LIKE '%CardCode%' OR COLUMN_NAME LIKE '%ClienteSAP%' OR COLUMN_NAME LIKE '%CodSAP%'
+                            ORDER BY TABLE_NAME`)
+  return { ejemplo, recientes, columnas }
+}
+
+/** Solo los códigos de cliente, para recompletar sin traer todo (1 recorrido liviano) */
+export async function codigosCliente(desde) {
+  return q(`SELECT Num_Documento, Cod_Socio, Cod_ClienteCS, CAST(Cod_Status AS nvarchar(20)) AS Cod_Status
+            FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
+            WHERE Fecha >= CONVERT(datetime, @desde, 126) OR CAST(Cod_Status AS nvarchar(20)) <> '-1'`, { desde })
 }

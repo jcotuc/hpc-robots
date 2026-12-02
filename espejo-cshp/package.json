@@ -6,7 +6,8 @@
   "scripts": {
     "diagnostico": "node --env-file=.env espejo.mjs --diagnostico",
     "carga": "node --env-file=.env espejo.mjs --carga-inicial",
-    "sync": "node --env-file=.env espejo.mjs"
+    "sync": "node --env-file=.env espejo.mjs",
+    "vivo": "node ver-vivo.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.0",
