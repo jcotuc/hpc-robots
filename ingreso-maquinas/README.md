@@ -3,15 +3,16 @@
 App: **Ingreso de máquinas · Logística** (ConsumosCS, `/ingreso/logistica`, tabla `ing_maquinas`). Centro: **Nodus**. PC: la de robots.
 
 ## Qué hace (por cada ingreso `pendiente`)
-1. Espejo (`cshp_llamadas`): la llamada debe estar abierta y en **Abrir** (o ya en T - En Ruta).
-2. CSHP → abre la llamada → **Modificar** → agrega al final del comentario (no borra lo que trae) → Aceptar → reabre y confirma:
+1. Espejo (`cshp_llamadas`): solo informa status y centro; se detiene si la llamada está cerrada.
+2. CSHP → abre la llamada → revisa en **Cambiar Status** (sin Aceptar) que CSHP ofrezca **101 T - En Ruta**. Si no, se detiene sin tocar nada. El status de origen NO se valida por nombre (CSHP muestra "Abrir", la base "Sin Recepción").
+3. **Modificar** → agrega al final del comentario (no borra lo que trae) → Aceptar → reabre y confirma:
    ```
    INGRESADO POR <PRIMER NOMBRE> <dd-mm-aaaa>
    ACCESORIOS: <accesorios de la app, separados por coma | NINGUNO>
    ```
    Nombre = `perm_usuario_perfil.nombre` de quien registró; fecha = fecha del registro en la app.
-3. **Cambiar Status → 101 T - En Ruta** → Aceptar (confirma en el log; nunca duplica).
-4. **Imprimir** (`#FrmLLamadasServ_CmdImprimir`) → PDF de la hoja de diagnóstico → `pdfs\` → SumatraPDF a `IMPRESORA_DIAGNOSTICO`.
+4. **Cambiar Status → 101 T - En Ruta** → Aceptar (confirma en el log; nunca duplica).
+5. **Imprimir** (`#FrmLLamadasServ_CmdImprimir`) → PDF de la hoja de diagnóstico → `pdfs\` → SumatraPDF a `IMPRESORA_DIAGNOSTICO`.
 
 Cada paso queda marcado (`comentario_cshp_en`, `status_cshp_en`, `impreso_en`): un reintento sigue donde quedó.
 Resultado: `estado` = `hecho` o `error` + `error_motivo`. Lo registrado antes del robot quedó `omitido`.
@@ -46,7 +47,6 @@ Resultado: `estado` = `hecho` o `error` + `error_motivo`. Lo registrado antes de
 - Logs: `logs\resumen-AAAA-MM-DD.log` (una línea por ingreso), `logs\detalle-*.log`, capturas de error en `capturas\`.
 
 ## Errores típicos
-- `está en "<status>"; debe estar en Abrir`: alguien la movió; revisar a mano.
-- `no está en el espejo`: llamada nueva, el espejo tarda ~5 min; reintentar.
-- `No aparece el status 101`: CSHP no permite pasar de su status actual a T - En Ruta.
+- `CSHP no permite pasar … a 101`: la llamada no está en Abrir (el log muestra qué status sí permite); revisar a mano. No se tocó nada.
+- `está cerrada en CSHP`: no se tocó nada.
 - Una llamada ya ingresada (pendiente u hecha) no se puede registrar dos veces en la app (índice único).

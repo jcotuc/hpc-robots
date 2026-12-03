@@ -2,8 +2,9 @@
  * Robot de ingreso de máquinas de Logística → CSHP (Nodus)
  *
  * Toma los ingresos 'pendiente' de la página Ingreso de máquinas · Logística (ConsumosCS → ing_maquinas) y por cada uno:
- *   1. Valida en el espejo (cshp_llamadas) que la llamada esté abierta y en Abrir (o ya en T - En Ruta)
- *   2. Abre la llamada en CSHP (Operaciones Taller → Llamadas de Servicio → número → link)
+ *   1. Espejo (cshp_llamadas): solo informa status/centro y se detiene si la llamada está cerrada
+ *   2. Abre la llamada en CSHP y ANTES de tocar nada revisa en Cambiar Status que CSHP ofrezca 101 T - En Ruta
+ *      (sale sin Aceptar). Si no lo ofrece, se detiene sin cambiar nada
  *   3. Modificar → agrega al final del comentario (sin borrar lo que trae):
  *          INGRESADO POR <NOMBRE> <dd-mm-aaaa>
  *          ACCESORIOS: <accesorios de la app o NINGUNO>
@@ -46,7 +47,8 @@ const SIN_IMPRIMIR = arg('--sin-imprimir') || process.env.SIN_IMPRIMIR === '1'
 const LLAMADA_ARG = ((process.argv.slice(2).join(' ').match(/LL[SM]\d+\s*-\s*\d+/i) || [''])[0]).replace(/\s+/g, '').toUpperCase()
 const PATRON = /^LL[SM]\d+-\d+$/i
 const STATUS_NUEVO = (process.env.CSHP_STATUS_NUEVO || '101').trim()            // 101 = T - En Ruta
-const STATUS_ORIGEN = new RegExp(process.env.CSHP_STATUS_ORIGEN || 'abri', 'i')  // Abrir
+// El status de origen NO se valida por nombre (CSHP muestra "Abrir" y la base "Sin Recepción"): se valida con
+// la propia lista "Nuevo Status" de CSHP, que solo ofrece los status permitidos desde el actual.
 const YA_EN_RUTA = /en\s*ruta/i
 const IMPRESORA = (process.env.IMPRESORA_DIAGNOSTICO || '').trim()
 const ROBOT = (process.env.ROBOT_NOMBRE || 'robot-ingreso-maquinas').trim().toLowerCase()
@@ -266,7 +268,8 @@ async function agregarComentario(page, numero, texto, linea1) {
 }
 
 /** Cambiar Status → código → Aceptar. Solo vuelve a presionar Aceptar si el log confirma que NO se registró */
-async function cambiarStatus(page, codigo) {
+/** Abre la ventana Cambiar Status y devuelve { combo, ops } (opciones de Nuevo Status que CSHP permite) */
+async function abrirCambioStatus(page) {
   await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 20_000 })
     .catch(() => { throw new Error('CSHP no muestra el botón Cambiar Status en esta llamada') })
   await clic(page, '#FrmLLamadasServ_CmdCambiarStatus')
@@ -277,8 +280,21 @@ async function cambiarStatus(page, codigo) {
     await clic(page, '#FrmLLamadasServ_CmdCambiarStatus')
     await esperarCSHP(page)
     await combo.waitFor({ state: 'visible', timeout: 15_000 })
+      .catch(() => { throw new Error('No abrió la ventana Cambiar Status (no aparece Nuevo Status)') })
   }
   const ops = await combo.locator('option').evaluateAll((os) => os.map((o) => ({ v: o.value, t: (o.textContent || '').trim() })))
+  return { combo, ops: ops.filter((o) => o.v && o.v !== '0' && o.v !== '-1') }
+}
+
+/** SOLO LECTURA: mira qué status permite CSHP y sale SIN Aceptar (vuelve a abrir la llamada) */
+async function statusPermitidos(page, numero) {
+  const { ops } = await abrirCambioStatus(page)
+  await abrirLlamada(page, numero)
+  return ops
+}
+
+async function cambiarStatus(page, codigo) {
+  const { combo, ops } = await abrirCambioStatus(page)
   const op = ops.find((o) => o.v === codigo)
   if (!op) throw new Error(`No aparece el status ${codigo} en Nuevo Status (¿la llamada no está en Abrir?). Opciones: ${ops.map((o) => `${o.v}=${o.t}`).join(' | ')}`)
   const antes = await vecesEnLog(page, op.t)
@@ -377,6 +393,8 @@ function imprimirPdf(archivo, impresora) {
 }
 /** Pide la hoja a CSHP, la guarda en pdfs\ y la imprime. Devuelve true si se imprimió */
 async function imprimirHoja(page, numero, { imprimir = true } = {}) {
+  // Después de Cambiar Status la llamada debería seguir abierta; si CSHP regresó a la lista, se vuelve a abrir
+  if (!(await page.locator('#FrmLLamadasServ_CmdImprimir').isVisible().catch(() => false))) await abrirLlamada(page, numero)
   const pdf = await obtenerPdf(page)
   mkdirSync('pdfs', { recursive: true })
   const archivo = `pdfs/${numero}-ingreso.pdf`
@@ -394,20 +412,33 @@ async function procesar(page, a) {
   const { texto, linea1 } = await textoIngreso(a)
   log(`\n▶️  ${numero} · SKU ${a.sku} · ${texto.replace('\n', ' · ')}`)
 
-  // 1. Status en el espejo (si el status ya se cambió en un intento anterior, no aplica)
-  if (!a.status_cshp_en && !REIMPRIMIR) {
-    const esp = (await statusEspejo(numero)) || {}
-    if (!esp.nombre && !SOLO_LEER) throw new Error(`${numero} no está en el espejo de CSHP (cshp_llamadas). Si es nueva, espera 5 min y reintenta`)
-    log(`   ↳ Espejo: status "${esp.nombre}" · ${esp.abierta === false ? 'cerrada' : 'abierta'} · centro ${esp.cod_centro || '?'}`)
-    const problema = esp.abierta === false ? `${numero} está cerrada en CSHP`
-      : (!STATUS_ORIGEN.test(esp.nombre) && !YA_EN_RUTA.test(esp.nombre)) ? `${numero} está en "${esp.nombre}"; debe estar en Abrir para pasarla a T - En Ruta` : null
-    if (problema && !SOLO_LEER) throw new Error(problema)
-    if (problema) log(`   ⚠️ ${problema} (en modo normal se detendría aquí)`)
+  // 1. Espejo: solo informa (puede ir hasta ~5 min atrasado). Lo único que detiene es que esté cerrada
+  let esp = {}
+  if (!REIMPRIMIR) {
+    esp = (await statusEspejo(numero)) || {}
+    if (esp.cod_status !== undefined) log(`   ↳ Espejo: status ${esp.cod_status} "${esp.nombre}" · ${esp.abierta === false ? 'cerrada' : 'abierta'} · centro ${esp.cod_centro || '?'}`)
+    else log('   ↳ Espejo: la llamada aún no está en cshp_llamadas (se valida directo en CSHP)')
+    if (esp.abierta === false && !a.status_cshp_en && !SOLO_LEER) throw new Error(`${numero} está cerrada en CSHP. No se cambió nada`)
   }
 
   await abrirLlamada(page, numero)
-  const comentario = await comentarioActual(page)
   const ultimo = await ultimoStatus(page)
+
+  // 2. ¿CSHP permite pasarla a 101? Se revisa ANTES de tocar el comentario (sale sin Aceptar)
+  let yaEnRuta = false
+  if (!a.status_cshp_en && !REIMPRIMIR) {
+    const ops = await statusPermitidos(page, numero)
+    const permite = ops.some((o) => o.v === STATUS_NUEVO)
+    yaEnRuta = !permite && (YA_EN_RUTA.test(ultimo) || YA_EN_RUTA.test(esp.nombre || ''))
+    log(`   ↳ CSHP permite: ${ops.map((o) => `${o.v}=${o.t}`).join(' | ') || '(ninguno)'}`)
+    if (!permite && !yaEnRuta) {
+      const motivo = `CSHP no permite pasar ${numero} a ${STATUS_NUEVO} T - En Ruta desde su status actual (${esp.nombre || ultimo || '?'}). No se cambió nada`
+      if (!SOLO_LEER) throw new Error(motivo)
+      log(`   ⚠️ ${motivo}`)
+    }
+    if (yaEnRuta) log('   ↳ La llamada ya está en T - En Ruta: no se cambia el status')
+  }
+  const comentario = await comentarioActual(page)
 
   if (SOLO_LEER) {
     log(`   ↳ Último cambio de status en el log: ${ultimo || '(ninguno)'}`)
@@ -426,7 +457,7 @@ async function procesar(page, a) {
     return 'ok'
   }
 
-  // 2. Comentario
+  // 3. Comentario
   if (a.comentario_cshp_en || normal(comentario).includes(normal(linea1))) log('   ↪️ Comentario de ingreso ya está en la llamada')
   else {
     await agregarComentario(page, numero, texto, linea1)
@@ -434,16 +465,14 @@ async function procesar(page, a) {
   }
   if (!a.comentario_cshp_en) await marcar(a, { comentario_cshp_en: ahora() })
 
-  // 3. Status → T - En Ruta
+  // 4. Status → T - En Ruta
   if (a.status_cshp_en) log('   ↪️ Status ya se había cambiado')
   else {
-    const ult = await ultimoStatus(page)
-    if (YA_EN_RUTA.test(ult)) log(`   ↪️ La llamada ya está en ${ult}`)
-    else log(`   ↳ Status → ${await cambiarStatus(page, STATUS_NUEVO)}`)
+    if (!yaEnRuta) log(`   ↳ Status → ${await cambiarStatus(page, STATUS_NUEVO)}`)
     await marcar(a, { status_cshp_en: ahora() })
   }
 
-  // 4. Hoja de diagnóstico
+  // 5. Hoja de diagnóstico
   let impresa = Boolean(a.impreso_en)
   if (impresa) log('   ↪️ Hoja ya impresa')
   else {
