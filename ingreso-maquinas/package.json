@@ -1,0 +1,20 @@
+{
+  "name": "hpc-ingreso-maquinas",
+  "private": true,
+  "type": "module",
+  "description": "Robot de ingreso de máquinas de Logística: comentario de ingreso + T - En Ruta + hoja de diagnóstico en CSHP (app Ingreso de máquinas de ConsumosCS)",
+  "scripts": {
+    "listar": "node --env-file=.env ingresar.mjs --prod --solo-listar",
+    "leer": "node --env-file=.env ingresar.mjs --prod --solo-leer --visible",
+    "una": "node --env-file=.env ingresar.mjs --prod --una --lento",
+    "una:sin-imprimir": "node --env-file=.env ingresar.mjs --prod --una --lento --sin-imprimir",
+    "reimprimir": "node --env-file=.env ingresar.mjs --prod --reimprimir",
+    "prod:visible": "node --env-file=.env ingresar.mjs --prod --visible",
+    "prod": "node --env-file=.env ingresar.mjs --prod",
+    "grabar": "playwright codegen --channel chrome https://taller.hpc.com.gt/CSHP"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.110.0",
+    "playwright": "1.64.1"
+  }
+}

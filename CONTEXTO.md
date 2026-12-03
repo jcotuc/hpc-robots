@@ -29,6 +29,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
 | `cotizador\` | Excel de Team BI (OneDrive) → `cotizador` + `clientedescuento` | HPCLPJCOTUC | HPC Cotizador, c/30 min 6:40–20:40 | ConsumosCS |
+| `ingreso-maquinas\` | Ingreso de máquinas de Logística (app ConsumosCS `/ingreso/logistica`, `ing_maquinas`): comentario INGRESADO POR + ACCESORIOS, Abrir → 101 T - En Ruta, imprime hoja de diagnóstico (`CmdImprimir`) | PC de robots (pruebas con usuario jcotuc) | HPC Ingreso Maquinas, c/2 min, 6–21 | ConsumosCS |
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
 | `monitor\` | Dungeon (dashboard) + SQL del monitor | Vercel | — | kkzo |

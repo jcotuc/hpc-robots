@@ -8,7 +8,9 @@
   En la PC ANTERIOR (apagar esos robots ahi, ANTES de -Programar en la nueva):
     .\instalar-pc.ps1 -Robots kardex,solicitud-repuestos,despacho-repuestos -Apagar
 
-  Robots: digitadores correos jefe truper kardex solicitud-repuestos despacho-repuestos auditor-repuestos citas guias mimo
+  Robots: digitadores correos jefe truper kardex solicitud-repuestos despacho-repuestos auditor-repuestos citas guias mimo ingreso-maquinas
+  Grupos: bodega = kardex + todos los de repuestos (un robot nuevo de bodega se agrega a $GRUPOS)
+    .\instalar-pc.ps1 -Robots bodega
   Los .env NO vienen en git: copialos de la PC anterior a la misma carpeta antes de correr esto.
 #>
 param(
@@ -23,9 +25,12 @@ $TAREAS = @{
   'jefe' = @('HPC Jefe', 'HPC Jefe Cerebro', 'HPC Jefe Telegram'); 'kardex' = @('HPC Kardex')
   'solicitud-repuestos' = @('HPC Solicitud Repuestos'); 'despacho-repuestos' = @('HPC Despacho Repuestos')
   'auditor-repuestos' = @('HPC Auditor Repuestos'); 'citas' = @('HPC Citas CSHP'); 'guias' = @('HPC Guias CSHP'); 'mimo' = @('HPC MiMO CSHP')
+  'ingreso-maquinas' = @('HPC Ingreso Maquinas')
 }
+# Grupos por PC: un robot nuevo de bodega se agrega aqui y queda en todos los comandos
+$GRUPOS = @{ 'bodega' = @('kardex', 'solicitud-repuestos', 'despacho-repuestos', 'auditor-repuestos') }
 $PROGRAMAR = @{ 'jefe' = @('programar-tarea.cmd', 'programar-cerebro.cmd', 'programar-escucha.cmd') }
-$Robots = $Robots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ }
+$Robots = $Robots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } | ForEach-Object { if ($GRUPOS.ContainsKey($_)) { $GRUPOS[$_] } else { $_ } } | Select-Object -Unique
 function Ok($t) { Write-Host "  [OK]    $t" -ForegroundColor Green }
 function Mal($t) { Write-Host "  [FALTA] $t" -ForegroundColor Red; $script:faltas++ }
 function Ojo($t) { Write-Host "  [OJO]   $t" -ForegroundColor Yellow }
