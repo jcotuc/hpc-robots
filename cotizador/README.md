@@ -6,9 +6,11 @@ a **Supabase ConsumosCS** para el módulo de cotizador. BI lo regenera con su qu
 | Qué | Cómo |
 |---|---|
 | Fuente | Acceso directo de OneDrive a la carpeta de BI → `EXCEL_RUTA` (sin Azure, sin acceso a la base de BI) |
-| Ritmo | tarea "HPC Cotizador" cada 30 min 6:40–20:40; si el archivo no cambió sale al instante |
+| Ritmo | tarea "HPC Cotizador" cada 10 min 6:40–21:00; si el archivo no cambió sale al instante |
 | Carga | solo SKUs nuevos/cambiados (foto local `foto.json`); los que ya no vienen → `en_reporte = false` |
 | Seguridad de lectura | copia temporal del Excel; no lo lee si se modificó hace < `ESPERA_SEG` (BI escribiendo) |
+| 2.º archivo | `Insumo Cotizador_ClienteDescuento.xlsx` (misma carpeta, o `EXCEL_CLIENTES_RUTA`) → `clientedescuento` + `clientedescuento_historial`. SQL `sql\02_clientedescuento.sql` |
+| 3.er archivo | `Insumo Numero Llamada-Guia.xlsx` (o `EXCEL_GUIAS_RUTA`) → `llamadaguia` + `llamadaguia_historial`. SQL `sql\03_llamadaguia.sql` |
 | Tablas | `cotizador` (1 fila por SKU), `cotizador_historial` (trigger: costo, precios, descontinuado, descuento_hh, en_reporte), `cotizador_sync_log`, vista `cotizador_vista` (sin costo, para `authenticated`) |
 
 Si BI cambia columnas, el robot se detiene con error (no sube datos malos). Precios incluyen IVA. DescuentoHH se guarda tal cual (Y/N).

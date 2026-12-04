@@ -39,3 +39,7 @@ espejo-cshp/estado.json
 # Cotizador: foto y marca locales
 cotizador/foto.json
 cotizador/estado.json
+cotizador/foto-clientedescuento.json
+cotizador/estado-clientedescuento.json
+cotizador/foto-llamadaguia.json
+cotizador/estado-llamadaguia.json

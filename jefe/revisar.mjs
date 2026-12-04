@@ -42,7 +42,7 @@ const HORARIOS = {
   digitadores: { dias: LS, desde: '06:00', hasta: '22:00' }, correos: { dias: LS, desde: '07:00', hasta: '20:00' },
   'solicitud-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' }, 'despacho-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' },
   'auditor-repuestos': { dias: LS, desde: '06:00', hasta: '22:00' }, kardex: { dias: LS, desde: '06:30', hasta: '18:30' },
-  cotizador: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:40', hasta: '20:40' },
+  cotizador: { dias: [0, 1, 2, 3, 4, 5, 6], desde: '06:40', hasta: '21:00' },
   'ingreso-maquinas': { dias: LS, desde: '06:00', hasta: '21:00' },
 }
 const NOMBRES = { citas: 'Citas', guias: 'Guías', digitadores: 'Digitadores', correos: 'Correos', garantias: 'Garantías', truper: 'Catálogo Truper',

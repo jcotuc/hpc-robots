@@ -28,7 +28,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | PC de oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots`), token | **manual** (`correr.cmd` / `npm.cmd run prod`) | kkzo |
 | `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
-| `cotizador\` | Excel de Team BI (OneDrive) → `cotizador` + `clientedescuento` | HPCLPJCOTUC | HPC Cotizador, c/30 min 6:40–20:40 | ConsumosCS |
+| `cotizador\` | Excel de Team BI (OneDrive) → `cotizador` + `clientedescuento` + `llamadaguia` | HPCLPJCOTUC | HPC Cotizador, c/10 min 6:40–21:00 | ConsumosCS |
 | `ingreso-maquinas\` | Ingreso de máquinas de Logística (app ConsumosCS `/ingreso/logistica`, `ing_maquinas`): comentario INGRESADO POR + ACCESORIOS, Abrir → 101 T - En Ruta, imprime hoja de diagnóstico (`CmdImprimir`) | PC de robots (pruebas con usuario jcotuc) | HPC Ingreso Maquinas, c/2 min, 6–21 | ConsumosCS |
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
@@ -149,4 +149,5 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Solo sube SKUs nuevos/cambiados (`foto.json` local); los que ya no vienen → `en_reporte=false`. ~82 mil SKUs (SKU = llave, texto). Precios con IVA; DescuentoHH tal cual (Y/N).
 - ConsumosCS: `cotizador`, `cotizador_historial` (trigger: costo, precios, descontinuado, descuento_hh, en_reporte; cantidades NO), `cotizador_sync_log`, vista `cotizador_vista` (sin costo, `authenticated`). SQL: `cotizador\sql\01_cotizador.sql`.
 - 2.º archivo (mismo robot, misma carpeta): `Insumo Cotizador_ClienteDescuento.xlsx` → `clientedescuento` (~52.8 mil clientes: cod_cliente tal cual SAP, cliente, tipo_cliente, descuento_total en fracción 0.025 = 2.5 %). Historial `clientedescuento_historial`; lectura para `authenticated`. SQL `cotizador\sql\02_clientedescuento.sql`. La lógica de descuento la hace Joshua en Lovable. Fuentes independientes: si una falla, la otra sigue; foto/estado propios (`*-clientedescuento.json`).
+- 3.er archivo: `Insumo Numero Llamada-Guia.xlsx` → `llamadaguia` (num_documento llave, fecha, doc_sap, guia_recepcion, num_guia, guia_corta, referencia01/02; ventana desde ~sep). Historial `llamadaguia_historial` (asignación/cambio de guía); lectura `authenticated`. SQL `cotizador\sql\03_llamadaguia.sql`.
 - Excel con más de `VIEJO_HORAS` (30) sin actualizarse → robot en ERROR → el Jefe avisa. Si BI cambia columnas, el robot se detiene sin subir nada.
