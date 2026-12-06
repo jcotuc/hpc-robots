@@ -1,7 +1,10 @@
 # Robot de garantías manuales (NDC)
 
 Toma de `garantias_manuales` (Supabase kkzo) las garantías **NDC** con `sync_status = pending`, crea la llamada en CSHP
-(Llamada Logística · Cliente SAP · centro **HPCS016** · Garantía Herr Manual) y la pasa a **TLS - NC Autorizada**.
+y la pasa a **TLS - NC Autorizada**, en el mismo orden que la grabación manual (5-dic-2026):
+menú Operaciones Taller → Llamadas de Servicio → Nueva → **Centro HPCS016** → Cliente SAP → cliente → SKU → cantidad →
+tipología **102** (Garantía Herr Manual) → comentario → **Llamada Logística al final** → Aceptar →
+Cambiar Status **110** con Observaciones `Solicitud #N`.
 Se corre **a mano** (no tiene tarea programada). PC: oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots\garantias`).
 
 ## Instalar (PowerShell, sin admin)

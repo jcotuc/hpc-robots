@@ -4,6 +4,10 @@
  * crea la llamada en CSHP (Logística, Cliente SAP, HPCS016, Garantía Herr Manual)
  * y la pasa a "TLS - NC Autorizada". Se corre A MANO (no tiene tarea programada).
  *
+ * Flujo en CSHP = grabación manual de Joshua (5-dic-2026): menú → Nueva → Centro → Cliente SAP → cliente →
+ * SKU → cantidad → tipología 102 → comentario → Llamada Logística (al final) → Aceptar → Cambiar Status 110
+ * con Observaciones "Solicitud #N".
+ *
  * Uso:   correr.cmd                       (producción, todas las NDC pendientes)
  *        correr.cmd 16845,13456           (producción, SOLO esas solicitudes)
  *        npm.cmd run qa                   (QA, navegador visible)
@@ -106,9 +110,24 @@ const leer = (page, sel) => page.locator(sel).first()
   .then((v) => String(v).trim()).catch(() => '')
 
 /** Llena y guarda la llamada. Devuelve { numero } o lanza Error con .despuesDeAceptar = true si falló tras guardar. */
-async function crearLlamada(page, t) {
+// Entrar a Llamadas de Servicio por el MENÚ, como un usuario (grabación de Joshua, 5-dic-2026).
+// Si el menú no aparece, entra por la dirección directa.
+async function irALlamadas(page) {
+  const menu = page.getByRole('link', { name: /Operaciones Taller/ }).first()
+  const llamadas = page.getByRole('link', { name: /Llamadas de Servicio/ }).first()
+  if (await menu.isVisible().catch(() => false)) {
+    await menu.click(); await esperar(page)
+    if (await llamadas.isVisible().catch(() => false)) { await llamadas.click(); await esperar(page); return }
+  }
   await page.goto(`${BASE}/LLamadasServ.aspx`, { waitUntil: 'domcontentloaded' })
   await esperar(page)
+}
+
+/** Llena y guarda la llamada en el MISMO ORDEN que la grabación manual (5-dic-2026):
+ *  Nueva → Centro → Cliente SAP → cliente → SKU → cantidad → tipología 102 → comentario → Llamada Logística (al final) → Aceptar.
+ *  Devuelve { numero } o lanza Error con .despuesDeAceptar = true si falló tras guardar. */
+async function crearLlamada(page, t) {
+  await irALlamadas(page)
   await page.locator('#FrmLLamadasServ_CmdNueva').click()
   await esperar(page)
   await page.waitForSelector('#FrmLLamadasServ_TxtCliente', { state: 'visible', timeout: 15_000 })
@@ -117,35 +136,50 @@ async function crearLlamada(page, t) {
   const numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   if (numeroAntes) throw new Error(`El formulario nuevo ya trae el Número "${numeroAntes}" — no se guarda nada`)
 
-  await page.locator('#FrmLLamadasServ_OpOrigen_0').check();      await esperar(page)   // Llamada Logística
-  await page.locator('#FrmLLamadasServ_OpTipoIngreso_0').check(); await esperar(page)   // Cliente SAP
+  // 1. Centro primero
+  await page.locator('#FrmLLamadasServ_CmbCentro').selectOption(CENTRO); await esperar(page)
 
+  // 2. Cliente SAP
+  await page.getByRole('radio', { name: 'Cliente SAP' }).check(); await esperar(page)
+
+  // 3. Cliente (al salir del campo CSHP busca al cliente)
   const cliente = page.locator('#FrmLLamadasServ_TxtCliente')
-  await cliente.click(); await cliente.fill(''); await cliente.type(t.codigo_cliente); await cliente.press('Tab')
+  await cliente.click(); await cliente.fill(String(t.codigo_cliente)); await cliente.press('Tab')
   await esperar(page, 800)
 
-  await page.locator('#FrmLLamadasServ_CmbCentro').selectOption(CENTRO)   // después del lookup del cliente (puede cambiarlo)
-  await esperar(page)
-  const centro = await page.locator('#FrmLLamadasServ_CmbCentro').inputValue()
-  if (centro !== CENTRO) throw new Error(`Centro incorrecto: esperado ${CENTRO}, quedó ${centro}`)
-
+  // 4. SKU (al salir del campo CSHP valida el artículo; aquí sale el aviso "Permiso válido")
   const sku = page.locator('#FrmLLamadasServ_TxtSKU')
-  await sku.click(); await sku.fill(''); await sku.type(String(t.sku_reportado)); await sku.press('Tab')
+  await sku.click(); await sku.fill(String(t.sku_reportado)); await sku.press('Tab')
   await esperar(page, 800)
 
-  // Cantidad: el campo a veces conserva su "1" y queda "11" → verificar y reintentar
+  // 5. Cantidad: el campo a veces conserva su "1" y queda "11" → verificar y reintentar
   const cant = String(t.cantidad_sku), txt = page.locator('#FrmLLamadasServ_TxtCantidad')
   let quedo = ''
   for (let i = 1; i <= 3; i++) {
-    await txt.click(); await txt.press('Control+A'); await txt.press('Delete'); await txt.fill(''); await txt.type(cant)
+    await txt.click(); await txt.press('Control+A'); await txt.press('Delete'); await txt.fill(cant)
     quedo = await txt.inputValue()
     if (quedo === cant) break
   }
   if (quedo !== cant) throw new Error(`Cantidad incorrecta: esperado ${cant}, quedó ${quedo}`)
 
-  await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption({ label: 'Garantía Herr Manual' }); await esperar(page)
-  await page.locator('#FrmLLamadasServ_OpModo_0').check(); await esperar(page)   // Garantía
+  // 6. Tipología 102 = Garantía Herr Manual
+  await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption('102'); await esperar(page)
+
+  // 7. Comentario (estado en que ingresa la máquina)
   await page.locator('#FrmLLamadasServ_TxtComentario').fill([t.descripcion_problema, t.descripcion_sku].filter(Boolean).join('\n'))
+
+  // 8. Llamada Logística AL FINAL (si va primero, su recarga deja el formulario sin guardar)
+  await page.getByRole('radio', { name: 'Llamada Logística' }).check(); await esperar(page, 800)
+
+  // Revisión final antes de Aceptar: lo que quedó en el formulario es lo del ticket
+  const centro = await page.locator('#FrmLLamadasServ_CmbCentro').inputValue()
+  if (centro !== CENTRO) throw new Error(`Centro incorrecto antes de Aceptar: esperado ${CENTRO}, quedó ${centro}`)
+  const cliForm = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
+  if (cliForm !== String(t.codigo_cliente).toUpperCase()) throw new Error(`Cliente en el formulario ${cliForm}, ticket ${t.codigo_cliente}`)
+  const skuForm = await leer(page, '#FrmLLamadasServ_TxtSKU')
+  if (skuForm !== String(t.sku_reportado)) throw new Error(`SKU en el formulario ${skuForm}, ticket ${t.sku_reportado}`)
+  const cantForm = await page.locator('#FrmLLamadasServ_TxtCantidad').inputValue()
+  if (cantForm !== cant) throw new Error(`Cantidad en el formulario ${cantForm}, ticket ${cant}`)
 
   // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar solo)
   await esperar(page)
@@ -190,13 +224,14 @@ async function crearLlamada(page, t) {
   return { numero }
 }
 
-async function cambiarANC(page) {
+async function cambiarANC(page, t) {
   await esperar(page)
   await page.evaluate(() => document.querySelector('#FrmLLamadasServ_CmdCambiarStatus')?.click())
   await esperar(page)
   await page.waitForSelector('#FrmLLamadasServ_CmbStatusN', { state: 'visible', timeout: 10_000 })
-  await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption({ label: 'TLS - NC Autorizada' })
-  await page.waitForLoadState('networkidle')
+  await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption('110')   // 110 = TLS - NC Autorizada
+  await esperar(page)
+  await page.locator('#FrmLLamadasServ_TxtObservaciones').fill(`Solicitud #${t.correlativo}`)
   await page.evaluate(() => { const d = document.querySelector('#FrmLLamadasServ_DivStatus'); if (d) d.scrollTop = d.scrollHeight })
   await page.locator('#FrmLLamadasServ_CmdAceptarCambio').click()
   await esperar(page, 1_000)
@@ -280,7 +315,7 @@ async function main() {
         }
         console.log(`✅ ${tag} → ${numero}`)
         try {
-          await cambiarANC(page)
+          await cambiarANC(page, t)
           await actualizar(t.id, { sync_status: 'status_updated' })
           console.log('   ✅ TLS - NC Autorizada')
           ok++; mon.ok(numero, `garantia_ndc · ${tag} · NC autorizada`)
