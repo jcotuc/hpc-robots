@@ -37,6 +37,9 @@ Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de 
 6. Si algo falla **después de Aceptar**, o no pasa a NC Autorizada → `needs_review`, **no reintenta** y **detiene la corrida**
    (los que faltan siguen en `pending` sin tocar). Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
 7. Solo centro **HPCS016**; si CSHP lo cambia, se detiene.
+8. **Espejo de CSHP como fuente de la verdad** (opcional, `CONSUMOSCS_KEY` en `.env`): después del status 110 pide la llamada
+   al espejo (`cshp_refrescar`) y la compara por SQL. Otro cliente/SKU → `needs_review` y se detiene. Si el espejo no responde
+   en `ESPEJO_ESPERA_SEG` (60 s) guarda el número con aviso en `sync_error` y el dashboard la valida.
 
 SQL una sola vez: `sql\01_needs_review.sql` (agrega `needs_review` y `cancelled` al enum; si falta, el robot usa `duplicated`)
 y `sql\02_sync_error.sql` (columna `sync_error`: el motivo de cada problema, visible en el dashboard de hpc-garantias para revisión humana).

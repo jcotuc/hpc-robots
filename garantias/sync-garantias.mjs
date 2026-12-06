@@ -54,6 +54,11 @@ if (SOLO.some((n) => !Number.isInteger(n) || n <= 0)) { console.error(`❌ --sol
 if (!USUARIO || !PASSWORD || !SUPA_KEY) { console.error('❌ Faltan datos en .env (CSHP_USUARIO, CSHP_PASSWORD, SUPABASE_*_KEY). Corre setup.cmd'); process.exit(1) }
 
 const supabase = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } })
+// Espejo de CSHP (ConsumosCS): confirma por SQL que la llamada existe con el mismo cliente y SKU.
+// Opcional: sin CONSUMOSCS_KEY el robot sigue, y el dashboard la valida después.
+const ESPEJO_KEY = env('CONSUMOSCS_KEY', 'CONSUMOSCS_SERVICE_KEY')
+const espejo = ESPEJO_KEY ? createClient(env('CONSUMOSCS_URL') || 'https://buzvogvkfdrlhboyndzy.supabase.co', ESPEJO_KEY, { auth: { persistSession: false } }) : null
+const ESPEJO_ESPERA_SEG = Number(process.env.ESPEJO_ESPERA_SEG || 60)
 const mon = crearMonitor('garantias', { intervaloSeg: 1800, activo: ES_PROD })   // manual: sin horario fijo
 mkdirSync('capturas', { recursive: true })
 const ahora = () => new Date().toISOString()
@@ -95,6 +100,25 @@ async function numeroYaUsado(numero, idPropio) {
     .select('correlativo').eq('external_id', numero).neq('id', idPropio).limit(3)
   if (error) throw new Error(`No se pudo verificar el número en Supabase: ${error.message}`)
   return data?.map((r) => r.correlativo) || []
+}
+
+/** Pide al espejo traer la llamada (cshp_refrescar, 1–3 s) y la compara con el ticket.
+ *  → { estado: 'ok' | 'distinta' | 'sin_respuesta' | 'sin_espejo', detalle } */
+async function confirmarEnEspejo(numero, t) {
+  if (!espejo || !ES_PROD) return { estado: 'sin_espejo', detalle: 'espejo no configurado' }
+  await espejo.from('cshp_refrescar').insert({ llamada: numero }).then(() => {}, () => {})
+  const hasta = Date.now() + ESPEJO_ESPERA_SEG * 1000
+  while (Date.now() < hasta) {
+    const { data } = await espejo.from('cshp_llamadas').select('num_documento, cod_cliente, sku, cod_status').eq('num_documento', numero).maybeSingle()
+    if (data) {
+      const cli = String(data.cod_cliente ?? '').toUpperCase(), sku = String(data.sku ?? '')
+      if (cli !== String(t.codigo_cliente).toUpperCase() || sku !== String(t.sku_reportado))
+        return { estado: 'distinta', detalle: `en CSHP ${numero} es de ${cli || '?'} / SKU ${sku || '?'}` }
+      return { estado: 'ok', detalle: `status ${data.cod_status}` }
+    }
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+  return { estado: 'sin_respuesta', detalle: `el espejo no la trajo en ${ESPEJO_ESPERA_SEG} s` }
 }
 
 // ─── CSHP ────────────────────────────────────────────────────────────────────
@@ -304,7 +328,14 @@ async function main() {
         }
         console.log('   ✅ TLS - NC Autorizada (log: Solicitud #' + t.correlativo + ')')
 
-        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero, sync_error: null })
+        // Fuente de la verdad: el espejo de CSHP (SQL). Si la llamada es de otro cliente/SKU, no se guarda.
+        const esp = await confirmarEnEspejo(numero, t)
+        if (esp.estado === 'distinta') throw Object.assign(new Error(`el espejo de CSHP no coincide: ${esp.detalle}`), { despuesDeAceptar: true, numero })
+        if (esp.estado === 'ok') console.log(`   🔎 Confirmada en el espejo de CSHP (${esp.detalle})`)
+        else console.log(`   ℹ️ Sin confirmar en el espejo (${esp.detalle}); el dashboard la revisará`)
+        const avisoEspejo = esp.estado === 'sin_respuesta' ? `Sin confirmar en el espejo de CSHP (${esp.detalle}). Revisar en el dashboard.` : null
+
+        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero, sync_error: avisoEspejo })
         if (e1) {   // la llamada existe en CSHP pero no quedó guardada en Supabase: NUNCA reintentar
           console.error(`⚠️ ${tag}: ${numero} creada y en NC en CSHP, pero no se guardó en Supabase (${e1.message})`)
           await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: numero, sync_error: `${numero} creada y en NC en CSHP, pero no se guardó en la app: ${e1.message}` })
