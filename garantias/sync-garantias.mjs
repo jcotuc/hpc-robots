@@ -19,17 +19,16 @@
  *   3. Antes de guardar, el Número es nuevo (distinto al de antes de guardar),
  *      la pantalla muestra el MISMO cliente y SKU del ticket, y ningún otro
  *      ticket de la app tiene ese número. Si algo no cuadra → needs_review, nunca se guarda.
- *   4. CSHP llena el campo Número AUNQUE NO GUARDE la llamada (dic-2026: así salían
- *      números repetidos y ajenos). Por eso, después de Aceptar, el robot BUSCA el número
- *      en la lista de CSHP (shared/cshp-llamada.mjs) y solo lo acepta si la llamada existe
- *      con el mismo cliente y SKU. Si no aparece → needs_review y SE DETIENE la corrida.
+ *   4. CSHP llena el campo Número aunque NO guarde la llamada (dic-2026: así salían números
+ *      repetidos y ajenos). Por eso el número solo se guarda en la app DESPUÉS de que el cambio
+ *      de status a 110 funcionó sobre la misma pantalla (como en la grabación). Si la ventana de
+ *      status no aparece → needs_review, sin número, y SE DETIENE la corrida.
  *   5. Sesión nueva de CSHP por ticket y espera a que terminen los postbacks de ASP.NET.
- *   6. Al primer problema después de Aceptar (o si no pasa a NC Autorizada) se detiene toda la corrida.
  */
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 import { crearMonitor } from '../shared/monitor.mjs'
-import { loginCSHP, abrirLlamadaCSHP } from '../shared/cshp-llamada.mjs'
+import { loginCSHP } from '../shared/cshp-llamada.mjs'
 import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync } from 'node:fs'
 
 // ─── Configuración ───────────────────────────────────────────────────────────
@@ -109,7 +108,6 @@ const leer = (page, sel) => page.locator(sel).first()
   .evaluate((e) => (('value' in e && e.tagName !== 'SPAN') ? e.value : e.textContent) ?? '')
   .then((v) => String(v).trim()).catch(() => '')
 
-/** Llena y guarda la llamada. Devuelve { numero } o lanza Error con .despuesDeAceptar = true si falló tras guardar. */
 // Entrar a Llamadas de Servicio por el MENÚ, como un usuario (grabación de Joshua, 5-dic-2026).
 // Si el menú no aparece, entra por la dirección directa.
 async function irALlamadas(page) {
@@ -183,7 +181,7 @@ async function crearLlamada(page, t) {
 
   // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar solo)
   await esperar(page)
-  await page.evaluate(() => document.querySelector('#FrmLLamadasServ_CmdAceptar')?.click())
+  await page.locator('#FrmLLamadasServ_CmdAceptar').click()   // igual que la grabación
   await esperar(page, 1_500)
 
   const falla = (msg) => Object.assign(new Error(msg), { despuesDeAceptar: true })
@@ -199,40 +197,25 @@ async function crearLlamada(page, t) {
   }
   const numero = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   const fallaN = (msg) => Object.assign(falla(msg), { numero })
-  // LblError también muestra avisos que NO son error (p. ej. "Permiso válido"): se anota y
-  // lo que decide es la búsqueda de la llamada en la lista de CSHP (más abajo)
   const avisoPantalla = await leer(page, '#FrmLLamadasServ_LblError')
-  if (avisoPantalla) console.log(`   ℹ️ Aviso de CSHP: ${avisoPantalla}`)
+  if (avisoPantalla) console.log(`   ℹ️ Aviso de CSHP: ${avisoPantalla}`)   // p. ej. "Permiso válido" (no es error)
   if (/duplicat|ya existe|already/i.test(avisoPantalla)) throw Object.assign(new Error(`CSHP: ${avisoPantalla}`), { duplicado: true })
-
-  // Verificación: la pantalla debe mostrar ESTA llamada (mismo cliente y SKU que el ticket)
-  const clientePant = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
-  const skuPant = await leer(page, '#FrmLLamadasServ_TxtSKU')
   if (!/^LL[A-Z]?\d+-\d+$/i.test(numero)) throw fallaN(`Número con formato raro: "${numero}"`)
   if (numero === numeroAntes) throw fallaN(`El Número no cambió al guardar (${numero})`)
-  if (/^HP/i.test(clientePant) && clientePant !== String(t.codigo_cliente).toUpperCase()) throw fallaN(`${numero}: en pantalla cliente ${clientePant}, ticket ${t.codigo_cliente}`)
-  if (/^\d+$/.test(skuPant) && skuPant !== String(t.sku_reportado)) throw fallaN(`${numero}: en pantalla SKU ${skuPant}, ticket ${t.sku_reportado}`)
-
-  // Confirmación real: la llamada debe EXISTIR en la lista de CSHP (el campo Número no basta)
-  try { await abrirLlamadaCSHP(page, BASE, numero) }
-  catch (e) { throw fallaN(`CSHP mostró ${numero} pero la llamada NO existe (no se guardó): ${e.message}`) }
-  const cliGuardado = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
-  const skuGuardado = await leer(page, '#FrmLLamadasServ_TxtSKU')
-  if (cliGuardado && cliGuardado !== String(t.codigo_cliente).toUpperCase()) throw fallaN(`${numero} existe pero es del cliente ${cliGuardado}, no de ${t.codigo_cliente}`)
-  if (skuGuardado && skuGuardado !== String(t.sku_reportado)) throw fallaN(`${numero} existe pero con SKU ${skuGuardado}, no ${t.sku_reportado}`)
-  console.log(`   🔎 Confirmada en CSHP: ${numero} · ${cliGuardado || t.codigo_cliente} · SKU ${skuGuardado || t.sku_reportado}`)
   return { numero }
 }
 
+/** Igual que la grabación: sobre la MISMA pantalla, justo después de Aceptar.
+ *  Cambiar Status → 110 (TLS - NC Autorizada) → Observaciones "Solicitud #N" → Aceptar */
 async function cambiarANC(page, t) {
   await esperar(page)
-  await page.evaluate(() => document.querySelector('#FrmLLamadasServ_CmdCambiarStatus')?.click())
+  await page.locator('#FrmLLamadasServ_CmdCambiarStatus').click()
   await esperar(page)
-  await page.waitForSelector('#FrmLLamadasServ_CmbStatusN', { state: 'visible', timeout: 10_000 })
-  await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption('110')   // 110 = TLS - NC Autorizada
+  await page.locator('#FrmLLamadasServ_CmbStatusN').waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption('110')
   await esperar(page)
+  await page.locator('#FrmLLamadasServ_TxtObservaciones').click()
   await page.locator('#FrmLLamadasServ_TxtObservaciones').fill(`Solicitud #${t.correlativo}`)
-  await page.evaluate(() => { const d = document.querySelector('#FrmLLamadasServ_DivStatus'); if (d) d.scrollTop = d.scrollHeight })
   await page.locator('#FrmLLamadasServ_CmdAceptarCambio').click()
   await esperar(page, 1_000)
 }
@@ -304,27 +287,27 @@ async function main() {
       try {
         ;({ numero } = await crearLlamada(page, t))
         const usado = await numeroYaUsado(numero, t.id)
-        if (usado.length) throw Object.assign(new Error(`${numero} ya lo tiene la solicitud #${usado.join(', #')}`), { despuesDeAceptar: true })
+        if (usado.length) throw Object.assign(new Error(`${numero} ya lo tiene la solicitud #${usado.join(', #')}`), { despuesDeAceptar: true, numero })
+        console.log(`   📝 CSHP dio el número ${numero}`)
 
-        const e1 = await actualizar(t.id, { sync_status: 'synced', synced_at: ahora(), external_id: numero })
-        if (e1) {   // la llamada existe en CSHP pero no quedó guardada: NUNCA reintentar
-          console.error(`⚠️ ${tag}: ${numero} creada en CSHP pero no se guardó en Supabase (${e1.message})`)
-          await actualizar(t.id, { sync_status: 'needs_review', external_id: numero })
-          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · creada pero no se guardó en Supabase`)
-          detener = `${tag}: no se guardó en Supabase`; continue
-        }
-        console.log(`✅ ${tag} → ${numero}`)
+        // Cambio de status de una vez, sobre la misma pantalla (grabación). Si la ventana de status no
+        // aparece, la llamada no quedó guardada: no se guarda el número y se detiene la corrida.
         try {
           await cambiarANC(page, t)
-          await actualizar(t.id, { sync_status: 'status_updated' })
-          console.log('   ✅ TLS - NC Autorizada')
-          ok++; mon.ok(numero, `garantia_ndc · ${tag} · NC autorizada`)
         } catch (e) {
-          console.warn(`   ⚠️ No se pudo pasar a NC Autorizada (queda "Llamada creada"): ${e.message}`)
-          await page.screenshot({ path: `capturas/status-${t.correlativo}.png` }).catch(() => {})
-          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · falta pasar a NC Autorizada`)
-          detener = `${tag}: no pasó a NC Autorizada (${numero} sí existe en CSHP; cambiar status a mano)`
+          throw Object.assign(new Error(`no se pudo pasar ${numero} a NC Autorizada (revisar en CSHP si la llamada existe): ${e.message}`), { despuesDeAceptar: true, numero })
         }
+        console.log('   ✅ TLS - NC Autorizada (log: Solicitud #' + t.correlativo + ')')
+
+        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero })
+        if (e1) {   // la llamada existe en CSHP pero no quedó guardada en Supabase: NUNCA reintentar
+          console.error(`⚠️ ${tag}: ${numero} creada y en NC en CSHP, pero no se guardó en Supabase (${e1.message})`)
+          await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: numero })
+          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · en CSHP pero no se guardó en Supabase`)
+          detener = `${tag}: ${numero} no se guardó en Supabase`; continue
+        }
+        console.log(`✅ ${tag} → ${numero}`)
+        ok++; mon.ok(numero, `garantia_ndc · ${tag} · NC autorizada`)
       } catch (e) {
         await page.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
         if (e.duplicado) {

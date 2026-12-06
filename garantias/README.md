@@ -31,8 +31,8 @@ Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de 
 3. **Antes de guardar el número**: el formulario nuevo debe venir sin número; después de Aceptar el número debe ser
    nuevo, tener formato `LLxxx-nnnnnn`, mostrar en pantalla el mismo cliente y SKU del ticket, y **ningún otro ticket** de la app puede tenerlo.
 4. **CSHP llena el campo Número aunque NO guarde la llamada** (así nacieron los números repetidos y ajenos).
-   Por eso, después de Aceptar, el robot **busca el número en la lista de CSHP** (`shared\cshp-llamada.mjs`) y solo lo acepta
-   si la llamada existe con el mismo cliente y SKU.
+   Por eso el número solo se guarda en la app **después** de que el cambio de status a **110** funcionó sobre la misma
+   pantalla, justo después de Aceptar (como en la grabación). Si la ventana de status no aparece → `needs_review` y se detiene.
 5. **Sesión nueva de CSHP por ticket** y espera a que terminen los postbacks (UpdatePanel) antes de cada paso.
 6. Si algo falla **después de Aceptar**, o no pasa a NC Autorizada → `needs_review`, **no reintenta** y **detiene la corrida**
    (los que faltan siguen en `pending` sin tocar). Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
