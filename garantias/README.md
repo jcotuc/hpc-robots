@@ -27,9 +27,13 @@ Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de 
 2. **`--solo`**: solo las solicitudes indicadas; si llega otra, aborta sin tocar CSHP.
 3. **Antes de guardar el número**: el formulario nuevo debe venir sin número; después de Aceptar el número debe ser
    nuevo, tener formato `LLxxx-nnnnnn`, mostrar en pantalla el mismo cliente y SKU del ticket, y **ningún otro ticket** de la app puede tenerlo.
-4. Si algo falla **después de Aceptar** (la llamada pudo crearse) → `needs_review` y **no reintenta solo**: revisar en CSHP.
-   Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
-5. Solo centro **HPCS016**; si CSHP lo cambia, se detiene.
+4. **CSHP llena el campo Número aunque NO guarde la llamada** (así nacieron los números repetidos y ajenos).
+   Por eso, después de Aceptar, el robot **busca el número en la lista de CSHP** (`shared\cshp-llamada.mjs`) y solo lo acepta
+   si la llamada existe con el mismo cliente y SKU.
+5. **Sesión nueva de CSHP por ticket** y espera a que terminen los postbacks (UpdatePanel) antes de cada paso.
+6. Si algo falla **después de Aceptar**, o no pasa a NC Autorizada → `needs_review`, **no reintenta** y **detiene la corrida**
+   (los que faltan siguen en `pending` sin tocar). Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
+7. Solo centro **HPCS016**; si CSHP lo cambia, se detiene.
 
 SQL una sola vez: `sql\01_needs_review.sql` (agrega `needs_review` y `cancelled` al enum; si falta, el robot usa `duplicated`).
 

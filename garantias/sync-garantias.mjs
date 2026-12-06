@@ -15,12 +15,17 @@
  *   3. Antes de guardar, el Número es nuevo (distinto al de antes de guardar),
  *      la pantalla muestra el MISMO cliente y SKU del ticket, y ningún otro
  *      ticket de la app tiene ese número. Si algo no cuadra → needs_review, nunca se guarda.
- *   4. Si falla DESPUÉS de dar Aceptar en CSHP no reintenta solo (podría crear
- *      una segunda llamada): queda en needs_review para revisarlo en CSHP.
+ *   4. CSHP llena el campo Número AUNQUE NO GUARDE la llamada (dic-2026: así salían
+ *      números repetidos y ajenos). Por eso, después de Aceptar, el robot BUSCA el número
+ *      en la lista de CSHP (shared/cshp-llamada.mjs) y solo lo acepta si la llamada existe
+ *      con el mismo cliente y SKU. Si no aparece → needs_review y SE DETIENE la corrida.
+ *   5. Sesión nueva de CSHP por ticket y espera a que terminen los postbacks de ASP.NET.
+ *   6. Al primer problema después de Aceptar (o si no pasa a NC Autorizada) se detiene toda la corrida.
  */
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 import { crearMonitor } from '../shared/monitor.mjs'
+import { loginCSHP, abrirLlamadaCSHP } from '../shared/cshp-llamada.mjs'
 import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync } from 'node:fs'
 
 // ─── Configuración ───────────────────────────────────────────────────────────
@@ -85,51 +90,48 @@ async function numeroYaUsado(numero, idPropio) {
 }
 
 // ─── CSHP ────────────────────────────────────────────────────────────────────
-const enLogin = (page) => /Login|BloqSeguridad/i.test(page.url())
-
-async function asegurarSesion(page) {
-  await page.goto(`${BASE}/LLamadasServ.aspx`, { waitUntil: 'domcontentloaded' }).catch(() => {})
-  if (!enLogin(page)) { console.log('✅ Sesión activa'); return }
-  console.log('🔐 Iniciando sesión…')
-  await page.goto(`${BASE}/Login.aspx`, { waitUntil: 'domcontentloaded' }).catch(() => {})
-  await page.locator('input[type="text"]').first().fill(USUARIO)
-  await page.locator('input[type="password"]').first().fill(PASSWORD)
-  await page.locator('input[type="image"], input[type="submit"], button[type="submit"]').first().click()
-  await page.waitForLoadState('networkidle')
-  if (enLogin(page)) throw new Error('No se pudo iniciar sesión en CSHP')
-  console.log('✅ Sesión iniciada')
+// Espera a que terminen los postbacks (UpdatePanel de ASP.NET), igual que shared/cshp-llamada.mjs
+async function esperar(page, ms = 300) {
+  await page.waitForLoadState('domcontentloaded').catch(() => {})
+  await page.waitForLoadState('networkidle', { timeout: 1_500 }).catch(() => {})
+  await page.waitForFunction(() => {
+    const prm = window.Sys?.WebForms?.PageRequestManager?.getInstance?.()
+    return !prm || !prm.get_isInAsyncPostBack()
+  }, null, { timeout: 20_000 }).catch(() => {})
+  await page.waitForTimeout(ms)
 }
 
-const leer = async (page, sel) => {
-  const el = page.locator(sel)
-  const v = await el.inputValue().catch(() => null)
-  return String(v ?? (await el.innerText().catch(() => '')) ?? '').trim()
-}
+const leer = (page, sel) => page.locator(sel).first()
+  .evaluate((e) => (('value' in e && e.tagName !== 'SPAN') ? e.value : e.textContent) ?? '')
+  .then((v) => String(v).trim()).catch(() => '')
 
 /** Llena y guarda la llamada. Devuelve { numero } o lanza Error con .despuesDeAceptar = true si falló tras guardar. */
 async function crearLlamada(page, t) {
   await page.goto(`${BASE}/LLamadasServ.aspx`, { waitUntil: 'domcontentloaded' })
+  await esperar(page)
   await page.locator('#FrmLLamadasServ_CmdNueva').click()
+  await esperar(page)
   await page.waitForSelector('#FrmLLamadasServ_TxtCliente', { state: 'visible', timeout: 15_000 })
 
   // Número antes de guardar: en una llamada nueva debe estar vacío
   const numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   if (numeroAntes) throw new Error(`El formulario nuevo ya trae el Número "${numeroAntes}" — no se guarda nada`)
 
-  await page.locator('#FrmLLamadasServ_OpOrigen_0').check();      await page.waitForLoadState('networkidle')   // Llamada Logística
-  await page.locator('#FrmLLamadasServ_OpTipoIngreso_0').check(); await page.waitForLoadState('networkidle')   // Cliente SAP
+  await page.locator('#FrmLLamadasServ_OpOrigen_0').check();      await esperar(page)   // Llamada Logística
+  await page.locator('#FrmLLamadasServ_OpTipoIngreso_0').check(); await esperar(page)   // Cliente SAP
 
   const cliente = page.locator('#FrmLLamadasServ_TxtCliente')
   await cliente.click(); await cliente.fill(''); await cliente.type(t.codigo_cliente); await cliente.press('Tab')
-  await page.waitForLoadState('networkidle')
+  await esperar(page, 800)
 
   await page.locator('#FrmLLamadasServ_CmbCentro').selectOption(CENTRO)   // después del lookup del cliente (puede cambiarlo)
-  await page.waitForLoadState('networkidle')
+  await esperar(page)
   const centro = await page.locator('#FrmLLamadasServ_CmbCentro').inputValue()
   if (centro !== CENTRO) throw new Error(`Centro incorrecto: esperado ${CENTRO}, quedó ${centro}`)
 
   const sku = page.locator('#FrmLLamadasServ_TxtSKU')
-  await sku.click(); await sku.fill(''); await sku.type(String(t.sku_reportado))
+  await sku.click(); await sku.fill(''); await sku.type(String(t.sku_reportado)); await sku.press('Tab')
+  await esperar(page, 800)
 
   // Cantidad: el campo a veces conserva su "1" y queda "11" → verificar y reintentar
   const cant = String(t.cantidad_sku), txt = page.locator('#FrmLLamadasServ_TxtCantidad')
@@ -141,13 +143,14 @@ async function crearLlamada(page, t) {
   }
   if (quedo !== cant) throw new Error(`Cantidad incorrecta: esperado ${cant}, quedó ${quedo}`)
 
-  await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption({ label: 'Garantía Herr Manual' })
-  await page.locator('#FrmLLamadasServ_OpModo_0').check()   // Garantía
+  await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption({ label: 'Garantía Herr Manual' }); await esperar(page)
+  await page.locator('#FrmLLamadasServ_OpModo_0').check(); await esperar(page)   // Garantía
   await page.locator('#FrmLLamadasServ_TxtComentario').fill([t.descripcion_problema, t.descripcion_sku].filter(Boolean).join('\n'))
 
   // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar solo)
+  await esperar(page)
   await page.evaluate(() => document.querySelector('#FrmLLamadasServ_CmdAceptar')?.click())
-  await page.waitForLoadState('networkidle')
+  await esperar(page, 1_500)
 
   const falla = (msg) => Object.assign(new Error(msg), { despuesDeAceptar: true })
   try {
@@ -162,6 +165,8 @@ async function crearLlamada(page, t) {
   }
   const numero = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   const fallaN = (msg) => Object.assign(falla(msg), { numero })
+  const errorPantalla = await leer(page, '#FrmLLamadasServ_LblError')
+  if (errorPantalla) throw fallaN(`CSHP mostró ${numero} pero con error: ${errorPantalla}`)
 
   // Verificación: la pantalla debe mostrar ESTA llamada (mismo cliente y SKU que el ticket)
   const clientePant = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
@@ -170,17 +175,28 @@ async function crearLlamada(page, t) {
   if (numero === numeroAntes) throw fallaN(`El Número no cambió al guardar (${numero})`)
   if (/^HP/i.test(clientePant) && clientePant !== String(t.codigo_cliente).toUpperCase()) throw fallaN(`${numero}: en pantalla cliente ${clientePant}, ticket ${t.codigo_cliente}`)
   if (/^\d+$/.test(skuPant) && skuPant !== String(t.sku_reportado)) throw fallaN(`${numero}: en pantalla SKU ${skuPant}, ticket ${t.sku_reportado}`)
+
+  // Confirmación real: la llamada debe EXISTIR en la lista de CSHP (el campo Número no basta)
+  try { await abrirLlamadaCSHP(page, BASE, numero) }
+  catch (e) { throw fallaN(`CSHP mostró ${numero} pero la llamada NO existe (no se guardó): ${e.message}`) }
+  const cliGuardado = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
+  const skuGuardado = await leer(page, '#FrmLLamadasServ_TxtSKU')
+  if (cliGuardado && cliGuardado !== String(t.codigo_cliente).toUpperCase()) throw fallaN(`${numero} existe pero es del cliente ${cliGuardado}, no de ${t.codigo_cliente}`)
+  if (skuGuardado && skuGuardado !== String(t.sku_reportado)) throw fallaN(`${numero} existe pero con SKU ${skuGuardado}, no ${t.sku_reportado}`)
+  console.log(`   🔎 Confirmada en CSHP: ${numero} · ${cliGuardado || t.codigo_cliente} · SKU ${skuGuardado || t.sku_reportado}`)
   return { numero }
 }
 
 async function cambiarANC(page) {
+  await esperar(page)
   await page.evaluate(() => document.querySelector('#FrmLLamadasServ_CmdCambiarStatus')?.click())
+  await esperar(page)
   await page.waitForSelector('#FrmLLamadasServ_CmbStatusN', { state: 'visible', timeout: 10_000 })
   await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption({ label: 'TLS - NC Autorizada' })
   await page.waitForLoadState('networkidle')
   await page.evaluate(() => { const d = document.querySelector('#FrmLLamadasServ_DivStatus'); if (d) d.scrollTop = d.scrollHeight })
   await page.locator('#FrmLLamadasServ_CmdAceptarCambio').click()
-  await page.waitForLoadState('networkidle')
+  await esperar(page, 1_000)
 }
 
 // ─── Principal ───────────────────────────────────────────────────────────────
@@ -223,16 +239,24 @@ async function main() {
     if (/Executable doesn't exist/i.test(e.message)) throw new Error('Falta el navegador de Playwright. Corre: npx.cmd playwright install chromium')
     throw e
   }
-  const page = await (await browser.newContext()).newPage()
-  let ok = 0, revisar = 0
+  let ok = 0, revisar = 0, detener = null, ctx = null, page = null
   try {
-    await asegurarSesion(page)
     for (const t of tickets) {
+      if (detener) break
       const tag = `#${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado}`
       tocados.add(t.id)
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)
       let numero = null
+      // Sesión nueva de CSHP por ticket: el formulario nunca queda ligado a la llamada anterior
+      await ctx?.close().catch(() => {})
+      ctx = await browser.newContext()
+      page = await ctx.newPage()
+      try {
+        await loginCSHP(page, BASE, USUARIO, PASSWORD)
+      } catch (e) {
+        tocados.delete(t.id); detener = `No se pudo iniciar sesión en CSHP: ${e.message}`; break
+      }
       try {
         ;({ numero } = await crearLlamada(page, t))
         const usado = await numeroYaUsado(numero, t.id)
@@ -242,7 +266,8 @@ async function main() {
         if (e1) {   // la llamada existe en CSHP pero no quedó guardada: NUNCA reintentar
           console.error(`⚠️ ${tag}: ${numero} creada en CSHP pero no se guardó en Supabase (${e1.message})`)
           await actualizar(t.id, { sync_status: 'needs_review', external_id: numero })
-          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · creada pero no se guardó en Supabase`); continue
+          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · creada pero no se guardó en Supabase`)
+          detener = `${tag}: no se guardó en Supabase`; continue
         }
         console.log(`✅ ${tag} → ${numero}`)
         try {
@@ -254,6 +279,7 @@ async function main() {
           console.warn(`   ⚠️ No se pudo pasar a NC Autorizada (queda "Llamada creada"): ${e.message}`)
           await page.screenshot({ path: `capturas/status-${t.correlativo}.png` }).catch(() => {})
           revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · falta pasar a NC Autorizada`)
+          detener = `${tag}: no pasó a NC Autorizada (${numero} sí existe en CSHP; cambiar status a mano)`
         }
       } catch (e) {
         await page.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
@@ -266,6 +292,7 @@ async function main() {
           await actualizar(t.id, { sync_status: 'needs_review', ...(numero || e.numero ? { external_id_anterior: numero || e.numero } : {}) })
           console.error(`🛑 ${tag}: REVISAR EN CSHP antes de reintentar — ${e.message}`)
           revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · revisar en CSHP: ${e.message}`)
+          detener = `${tag}: ${e.message}`
         } else {
           const intentos = (t.sync_retries ?? 0) + 1
           await actualizar(t.id, { sync_status: intentos >= 3 ? 'cancelled' : 'pending', sync_retries: intentos })
@@ -277,6 +304,11 @@ async function main() {
   } finally {
     await liberar().catch(() => {})
     await browser.close()
+  }
+  if (detener) {
+    console.error(`\n⛔ CORRIDA DETENIDA — ${detener}`)
+    console.error('   Los tickets que faltaban siguen en pending y no se tocaron. Revisar antes de volver a correr.')
+    mon.revisar(null, `garantia_ndc · corrida detenida: ${detener}`)
   }
   console.log(`\n🏁 Listo: ${ok} NC autorizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
   mon.fin(`${ok} NDC sincronizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
