@@ -165,8 +165,11 @@ async function crearLlamada(page, t) {
   }
   const numero = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   const fallaN = (msg) => Object.assign(falla(msg), { numero })
-  const errorPantalla = await leer(page, '#FrmLLamadasServ_LblError')
-  if (errorPantalla) throw fallaN(`CSHP mostró ${numero} pero con error: ${errorPantalla}`)
+  // LblError también muestra avisos que NO son error (p. ej. "Permiso válido"): se anota y
+  // lo que decide es la búsqueda de la llamada en la lista de CSHP (más abajo)
+  const avisoPantalla = await leer(page, '#FrmLLamadasServ_LblError')
+  if (avisoPantalla) console.log(`   ℹ️ Aviso de CSHP: ${avisoPantalla}`)
+  if (/duplicat|ya existe|already/i.test(avisoPantalla)) throw Object.assign(new Error(`CSHP: ${avisoPantalla}`), { duplicado: true })
 
   // Verificación: la pantalla debe mostrar ESTA llamada (mismo cliente y SKU que el ticket)
   const clientePant = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
