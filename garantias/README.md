@@ -1,17 +1,38 @@
 # Robot de garantías manuales (NDC)
 
-Toma de `garantias_manuales` (Supabase kkzo) las garantías **NDC** con `sync_status = pending`, crea la llamada en CSHP y la pasa a **TLS - NC Autorizada**. Se corre **a mano** (no tiene tarea programada).
+Toma de `garantias_manuales` (Supabase kkzo) las garantías **NDC** con `sync_status = pending`, crea la llamada en CSHP
+(Llamada Logística · Cliente SAP · centro **HPCS016** · Garantía Herr Manual) y la pasa a **TLS - NC Autorizada**.
+Se corre **a mano** (no tiene tarea programada). PC: oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots\garantias`).
 
-## Instalar en la PC (PowerShell, sin admin)
+## Instalar (PowerShell, sin admin)
 ```powershell
-cd C:\Users\jcotuc\source\repos\hpc-robots\garantias
-.\setup.cmd                       # npm install + navegador + .env
-notepad .env                      # mismos datos que .env.local de la app + monitor
+cd C:\Users\oscar.lopez\source\repos\hpc-robots\garantias
+.\setup.cmd          # npm install + Chromium + .env
+notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 ```
 
 ## Correr
-- Producción: **doble clic en `correr.cmd`** (deja log en `logs\AAAA-MM-DD.log`)
-- QA: `npm.cmd run qa`
+| Qué | Cómo |
+|---|---|
+| Producción, todas las NDC pendientes | doble clic en `correr.cmd` |
+| Producción, solo algunas solicitudes | `.\correr.cmd 16845,13456,13457` |
+| Ver qué tomaría, sin tocar CSHP | `npm.cmd run listar` |
+| QA (navegador visible) | `npm.cmd run qa` |
+
+Log en `logs\AAAA-MM-DD.log`, capturas de error en `capturas\`.
+
+## Protecciones (dic-2026)
+Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de otros clientes.
+1. **Candado** `.sync.lock`: nunca dos corridas a la vez.
+2. **`--solo`**: solo las solicitudes indicadas; si llega otra, aborta sin tocar CSHP.
+3. **Antes de guardar el número**: el formulario nuevo debe venir sin número; después de Aceptar el número debe ser
+   nuevo, tener formato `LLxxx-nnnnnn`, mostrar en pantalla el mismo cliente y SKU del ticket, y **ningún otro ticket** de la app puede tenerlo.
+4. Si algo falla **después de Aceptar** (la llamada pudo crearse) → `needs_review` y **no reintenta solo**: revisar en CSHP.
+   Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
+5. Solo centro **HPCS016**; si CSHP lo cambia, se detiene.
+
+SQL una sola vez: `sql\01_needs_review.sql` (agrega `needs_review` y `cancelled` al enum; si falta, el robot usa `duplicated`).
 
 ## Dungeon
-Reporta en producción como robot `garantias` (centro Nodus). Sin NDC pendientes → descansa en la cafetería. Con NDC pendientes y sin correrlo → el Jefe avisa "hay que correr Garantías".
+Reporta en producción como robot `garantias` (centro Nodus). Sin NDC pendientes → cafetería.
+Con NDC pendientes y sin correrlo → el Jefe avisa "hay que correr Garantías". `needs_review` → aparece como "revisar".

@@ -7,7 +7,7 @@
 | `citas\` | Crea llamadas desde hpc-citas | "HPC Citas CSHP" · L–S 6:00–22:00 · cada 5 min | kkzo (citas/MiMo) |
 | `mimo\` | Crea llamadas desde MiMO | "HPC MiMO CSHP" · L–S 5:55–20:25 · cada 10 min | kkzo (citas/MiMo) |
 | `correos\` | Envía notificaciones (autoconsumos…) por M365 | "HPC Correos" · L–S 7:00–20:00 · cada 2 min | ConsumosCS + monitor |
-| `garantias\` | Garantías manuales NDC → llamada + TLS - NC Autorizada | **Manual** (correr.cmd) | kkzo (garantías) |
+| `garantias\` | Garantías manuales NDC → llamada (HPCS016) + TLS - NC Autorizada | **Manual** (`correr.cmd` o `correr.cmd 16845,13456`) | kkzo (garantías) |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios) | "HPC Truper" · día 1 de cada mes 2:00 · 2–3 h | solo monitor |
 | `cotizador\` | Excel de Team BI (OneDrive) → tablas `cotizador`, `clientedescuento` y `llamadaguia` | "HPC Cotizador" · todos los días 6:40–21:00 · cada 10 min | ConsumosCS + monitor |
 | `shared\` | Código común (`monitor.mjs`) | — | — |
