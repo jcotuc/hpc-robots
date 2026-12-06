@@ -38,7 +38,8 @@ Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de 
    (los que faltan siguen en `pending` sin tocar). Antes de Aceptar → reintenta hasta 3 veces y luego `cancelled`.
 7. Solo centro **HPCS016**; si CSHP lo cambia, se detiene.
 
-SQL una sola vez: `sql\01_needs_review.sql` (agrega `needs_review` y `cancelled` al enum; si falta, el robot usa `duplicated`).
+SQL una sola vez: `sql\01_needs_review.sql` (agrega `needs_review` y `cancelled` al enum; si falta, el robot usa `duplicated`)
+y `sql\02_sync_error.sql` (columna `sync_error`: el motivo de cada problema, visible en el dashboard de hpc-garantias para revisión humana).
 
 ## Dungeon
 Reporta en producción como robot `garantias` (centro Nodus). Sin NDC pendientes → cafetería.

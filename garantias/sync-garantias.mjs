@@ -76,7 +76,12 @@ const soltarCandado = () => { try { unlinkSync(CANDADO) } catch {} }
 
 // ─── Supabase ────────────────────────────────────────────────────────────────
 async function actualizar(id, campos) {
-  const { error } = await supabase.from('garantias_manuales').update({ ...campos, last_sync_attempt_at: ahora() }).eq('id', id)
+  if ('sync_error' in campos && campos.sync_error) campos.sync_error = String(campos.sync_error).split('\nCall log:')[0].slice(0, 500)
+  let { error } = await supabase.from('garantias_manuales').update({ ...campos, last_sync_attempt_at: ahora() }).eq('id', id)
+  if (error && /sync_error/i.test(error.message)) {   // la columna aún no existe (sql/02_sync_error.sql)
+    const { sync_error, ...resto } = campos; campos = resto
+    ;({ error } = await supabase.from('garantias_manuales').update({ ...campos, last_sync_attempt_at: ahora() }).eq('id', id))
+  }
   if (error && campos.sync_status && campos.sync_status !== 'pending') {
     // por si la base aún no tiene ese valor en sync_status_enum (needs_review / cancelled)
     const r = await supabase.from('garantias_manuales').update({ ...campos, sync_status: 'duplicated', last_sync_attempt_at: ahora() }).eq('id', id)
@@ -299,10 +304,10 @@ async function main() {
         }
         console.log('   ✅ TLS - NC Autorizada (log: Solicitud #' + t.correlativo + ')')
 
-        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero })
+        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero, sync_error: null })
         if (e1) {   // la llamada existe en CSHP pero no quedó guardada en Supabase: NUNCA reintentar
           console.error(`⚠️ ${tag}: ${numero} creada y en NC en CSHP, pero no se guardó en Supabase (${e1.message})`)
-          await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: numero })
+          await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: numero, sync_error: `${numero} creada y en NC en CSHP, pero no se guardó en la app: ${e1.message}` })
           revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · en CSHP pero no se guardó en Supabase`)
           detener = `${tag}: ${numero} no se guardó en Supabase`; continue
         }
@@ -311,18 +316,18 @@ async function main() {
       } catch (e) {
         await page.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
         if (e.duplicado) {
-          await actualizar(t.id, { sync_status: 'duplicated' })
+          await actualizar(t.id, { sync_status: 'duplicated', sync_error: e.message })
           console.error(`❌ ${tag}: CSHP dice que ya existe — ${e.message}`)
           revisar++; mon.revisar(null, `garantia_ndc · ${tag} · CSHP: ya existe`)
         } else if (e.despuesDeAceptar) {
           // Pudo crearse en CSHP: no se guarda el número y no se reintenta solo
-          await actualizar(t.id, { sync_status: 'needs_review', ...(numero || e.numero ? { external_id_anterior: numero || e.numero } : {}) })
+          await actualizar(t.id, { sync_status: 'needs_review', sync_error: `${new Date().toLocaleString('es-GT')} · ${e.message}`, ...(numero || e.numero ? { external_id_anterior: numero || e.numero } : {}) })
           console.error(`🛑 ${tag}: REVISAR EN CSHP antes de reintentar — ${e.message}`)
           revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · revisar en CSHP: ${e.message}`)
           detener = `${tag}: ${e.message}`
         } else {
           const intentos = (t.sync_retries ?? 0) + 1
-          await actualizar(t.id, { sync_status: intentos >= 3 ? 'cancelled' : 'pending', sync_retries: intentos })
+          await actualizar(t.id, { sync_status: intentos >= 3 ? 'cancelled' : 'pending', sync_retries: intentos, sync_error: `Intento ${intentos}/3 (no se guardó nada en CSHP): ${e.message}` })
           console.error(`❌ ${tag}: intento ${intentos}/3 (no se guardó nada en CSHP) — ${e.message}`)
           revisar++; mon.revisar(null, `garantia_ndc · ${tag} · intento ${intentos}/3: ${e.message}`)
         }
