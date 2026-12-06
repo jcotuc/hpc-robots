@@ -255,6 +255,12 @@ async function main() {
       await ctx?.close().catch(() => {})
       ctx = await browser.newContext()
       page = await ctx.newPage()
+      // Ventanas de JavaScript (alert/confirm) de CSHP: Playwright las CANCELA solo si nadie las atiende.
+      // Se anotan con su texto; DIALOGOS_ACEPTAR=1 en .env las acepta (solo cuando sepamos cuál es).
+      page.on('dialog', async (d) => {
+        console.log(`   💬 Ventana de CSHP (${d.type()}): "${d.message()}" → ${process.env.DIALOGOS_ACEPTAR === '1' ? 'ACEPTADA' : 'cancelada'}`)
+        await (process.env.DIALOGOS_ACEPTAR === '1' ? d.accept() : d.dismiss()).catch(() => {})
+      })
       try {
         await loginCSHP(page, BASE, USUARIO, PASSWORD)
       } catch (e) {
