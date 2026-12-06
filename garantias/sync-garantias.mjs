@@ -39,7 +39,7 @@ const VISIBLE = process.argv.includes('--visible') || /^false$/i.test(process.en
 const SOLO_LISTAR = process.argv.includes('--solo-listar')
 const MAX = Number(process.env.MAX_GARANTIAS || 50)
 const SOLO = String(arg('--solo') || process.env.SOLO_GARANTIAS || process.env.SYNC_ONLY || '')
-  .split(',').map((x) => x.trim()).filter(Boolean).map(Number)
+  .split(/[,\s]+/).map((x) => x.trim()).filter(Boolean).map(Number)
 const ES_PROD = !/tallerqa/i.test(BASE)
 
 if (SOLO.some((n) => !Number.isInteger(n) || n <= 0)) { console.error(`❌ --solo inválido: "${SOLO.join(',')}"`); process.exit(1) }
@@ -209,13 +209,27 @@ async function main() {
   console.log(`📋 ${tickets.length} NDC pendiente(s): ${tickets.map((t) => `#${t.correlativo}`).join(', ')}`)
   if (SOLO_LISTAR) { tickets.forEach((t) => console.log(`   #${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado} x${t.cantidad_sku} · ${String(t.descripcion_problema).slice(0, 50)}`)); return }
 
-  const browser = await chromium.launch({ headless: !VISIBLE, slowMo: VISIBLE ? 200 : 0 })
+  const tocados = new Set()
+  // Si falla antes de procesar un ticket, se libera la reserva (si no, queda bloqueado 10 min)
+  const liberar = async () => {
+    const libres = tickets.filter((t) => !tocados.has(t.id)).map((t) => t.id)
+    if (libres.length) await supabase.from('garantias_manuales').update({ last_sync_attempt_at: null })
+      .in('id', libres).eq('sync_status', 'pending')
+  }
+  let browser
+  try { browser = await chromium.launch({ headless: !VISIBLE, slowMo: VISIBLE ? 200 : 0 }) }
+  catch (e) {
+    await liberar()
+    if (/Executable doesn't exist/i.test(e.message)) throw new Error('Falta el navegador de Playwright. Corre: npx.cmd playwright install chromium')
+    throw e
+  }
   const page = await (await browser.newContext()).newPage()
   let ok = 0, revisar = 0
   try {
     await asegurarSesion(page)
     for (const t of tickets) {
       const tag = `#${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado}`
+      tocados.add(t.id)
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)
       let numero = null
@@ -261,6 +275,7 @@ async function main() {
       }
     }
   } finally {
+    await liberar().catch(() => {})
     await browser.close()
   }
   console.log(`\n🏁 Listo: ${ok} NC autorizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
