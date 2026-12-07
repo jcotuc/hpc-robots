@@ -102,22 +102,33 @@ async function numeroYaUsado(numero, idPropio) {
   return data?.map((r) => r.correlativo) || []
 }
 
-/** Pide al espejo traer la llamada (cshp_refrescar, 1–3 s) y la compara con el ticket.
- *  → { estado: 'ok' | 'distinta' | 'sin_respuesta' | 'sin_espejo', detalle } */
+/** Pide al espejo traer la llamada (cshp_refrescar, 1–3 s) y la compara con el ticket:
+ *  mismo cliente, mismo SKU y status 110 (TLS - NC Autorizada).
+ *  → { estado: 'ok' | 'distinta' | 'sin_nc' | 'sin_respuesta' | 'sin_espejo', detalle } */
 async function confirmarEnEspejo(numero, t) {
   if (!espejo || !ES_PROD) return { estado: 'sin_espejo', detalle: 'espejo no configurado' }
-  await espejo.from('cshp_refrescar').insert({ llamada: numero }).then(() => {}, () => {})
+  const { data: pedido } = await espejo.from('cshp_refrescar').insert({ llamada: numero }).select('id').maybeSingle()
+    .then((r) => r, () => ({ data: null }))
   const hasta = Date.now() + ESPEJO_ESPERA_SEG * 1000
+  let ultimo = null, atendido = false
   while (Date.now() < hasta) {
+    if (pedido?.id && !atendido) {
+      const { data: r } = await espejo.from('cshp_refrescar').select('atendido').eq('id', pedido.id).maybeSingle()
+      atendido = !!r?.atendido
+    }
     const { data } = await espejo.from('cshp_llamadas').select('num_documento, cod_cliente, sku, cod_status').eq('num_documento', numero).maybeSingle()
     if (data) {
+      ultimo = data
       const cli = String(data.cod_cliente ?? '').toUpperCase(), sku = String(data.sku ?? '')
       if (cli !== String(t.codigo_cliente).toUpperCase() || sku !== String(t.sku_reportado))
         return { estado: 'distinta', detalle: `en CSHP ${numero} es de ${cli || '?'} / SKU ${sku || '?'}` }
-      return { estado: 'ok', detalle: `status ${data.cod_status}` }
+      if (String(data.cod_status) === '110') return { estado: 'ok', detalle: 'cliente, SKU y status 110 correctos' }
+      // El espejo ya releyó la llamada (pedido atendido) y sigue sin 110: CSHP no guardó el cambio
+      if (atendido) return { estado: 'sin_nc', detalle: `CSHP la tiene en status ${data.cod_status}, no en 110` }
     }
     await new Promise((r) => setTimeout(r, 3000))
   }
+  if (ultimo) return { estado: 'sin_nc', detalle: `después de ${ESPEJO_ESPERA_SEG} s el espejo la muestra en status ${ultimo.cod_status}, no en 110` }
   return { estado: 'sin_respuesta', detalle: `el espejo no la trajo en ${ESPEJO_ESPERA_SEG} s` }
 }
 
@@ -132,6 +143,14 @@ async function esperar(page, ms = 300) {
   }, null, { timeout: 20_000 }).catch(() => {})
   await page.waitForTimeout(ms)
 }
+
+async function clic(page, selector) {
+  try { await page.locator(selector).click({ timeout: 5_000 }) }
+  catch { await page.evaluate((sel) => document.querySelector(sel)?.click(), selector) }
+}
+// Renglones del log de la llamada (mismo selector que Digitadores)
+const filasLog = (page) => page.locator('tr').filter({ hasNot: page.locator('tr') }).filter({ hasText: 'Cambio Status' })
+const vecesEnLog = (page, statusTexto) => filasLog(page).filter({ hasText: statusTexto }).count().catch(() => -1)
 
 const leer = (page, sel) => page.locator(sel).first()
   .evaluate((e) => (('value' in e && e.tagName !== 'SPAN') ? e.value : e.textContent) ?? '')
@@ -237,16 +256,51 @@ async function crearLlamada(page, t) {
 /** Igual que la grabación: sobre la MISMA pantalla, justo después de Aceptar.
  *  Cambiar Status → 110 (TLS - NC Autorizada) → Observaciones "Solicitud #N" → Aceptar */
 async function cambiarANC(page, t) {
+  // Mismo método que Digitadores (probado en producción). Dos detalles que hacían fallar el 110:
+  //  1) Después de escribir Observaciones hay que SALIR del cuadro (Tab) y esperar: CSHP hace un
+  //     postback por el cambio de texto y ese postback "se come" el clic de Aceptar.
+  //  2) No basta con dar clic: se confirma que la ventana cerró o que el log tiene un renglón nuevo.
+  const btn = page.locator('#FrmLLamadasServ_CmdCambiarStatus')
+  await btn.waitFor({ state: 'visible', timeout: 20_000 })
+    .catch(() => { throw new Error('CSHP no muestra el botón Cambiar Status (la llamada no quedó guardada)') })
+  await clic(page, '#FrmLLamadasServ_CmdCambiarStatus')
   await esperar(page)
-  await page.locator('#FrmLLamadasServ_CmdCambiarStatus').click()
+  const combo = page.locator('#FrmLLamadasServ_CmbStatusN')
+  await combo.waitFor({ state: 'visible', timeout: 15_000 })
+    .catch(() => { throw new Error('No abrió la ventana Cambio de Status') })
+  const ops = await combo.locator('option').evaluateAll((os) => os.map((o) => ({ v: o.value, t: (o.textContent || '').trim() })))
+  const op = ops.find((o) => o.v === '110')
+  if (!op) throw new Error(`No aparece el status 110 en Nuevo Status. Opciones: ${ops.map((o) => `${o.v}=${o.t}`).join(' | ')}`)
+  const antes = await vecesEnLog(page, op.t)
+  await combo.selectOption('110')
   await esperar(page)
-  await page.locator('#FrmLLamadasServ_CmbStatusN').waitFor({ state: 'visible', timeout: 15_000 })
-  await page.locator('#FrmLLamadasServ_CmbStatusN').selectOption('110')
-  await esperar(page)
-  await page.locator('#FrmLLamadasServ_TxtObservaciones').click()
-  await page.locator('#FrmLLamadasServ_TxtObservaciones').fill(`Solicitud #${t.correlativo}`)
-  await page.locator('#FrmLLamadasServ_CmdAceptarCambio').click()
+
+  const obs = page.locator('#FrmLLamadasServ_TxtObservaciones')
+  const texto = `Solicitud #${t.correlativo}`
+  await obs.click()
+  await obs.fill(texto)
+  await obs.press('Tab').catch(() => {})       // salir del cuadro ANTES de Aceptar
   await esperar(page, 1_000)
+  if ((await obs.inputValue().catch(() => texto)) !== texto) { await obs.fill(texto); await obs.press('Tab').catch(() => {}); await esperar(page, 1_000) }
+
+  // Aceptar; solo se presiona otra vez si el log confirma que NO se registró (nunca duplica)
+  for (let intento = 1; intento <= 2; intento++) {
+    await clic(page, '#FrmLLamadasServ_CmdAceptarCambio')
+    await esperar(page)
+    const cerro = await combo.waitFor({ state: 'hidden', timeout: 30_000 }).then(() => true).catch(() => false)
+    const err = await leer(page, '#FrmLLamadasServ_LblError')
+    if (err && /error|no se|inv[aá]lid|no permit|requer|obligat|debe/i.test(err)) throw new Error(`CSHP al cambiar status: ${err}`)
+    const despues = await vecesEnLog(page, op.t)
+    const registrado = antes >= 0 && despues > antes
+    if (registrado || (cerro && antes < 0)) {
+      if (!cerro) { await page.locator('[id*="CancelarCambio"], [id*="CmdCancelarC"]').first().click({ timeout: 3_000 }).catch(() => {}); await esperar(page) }
+      return
+    }
+    if (cerro) throw new Error(`la ventana de status cerró pero el log no muestra "${op.t}" nuevo`)
+    if (antes < 0) break   // no se puede leer el log: no se arriesga a duplicar
+    console.log(`   ↻ CSHP no registró el 110 (intento ${intento}); ${intento < 2 ? 'Aceptar otra vez' : 'se detiene'}`)
+  }
+  throw new Error('CSHP no registró el cambio a 110 y la ventana sigue abierta')
 }
 
 // ─── Principal ───────────────────────────────────────────────────────────────
@@ -326,11 +380,12 @@ async function main() {
         } catch (e) {
           throw Object.assign(new Error(`no se pudo pasar ${numero} a NC Autorizada (revisar en CSHP si la llamada existe): ${e.message}`), { despuesDeAceptar: true, numero })
         }
-        console.log('   ✅ TLS - NC Autorizada (log: Solicitud #' + t.correlativo + ')')
+        console.log('   ✅ CSHP registró TLS - NC Autorizada en el log (Solicitud #' + t.correlativo + ')')
 
         // Fuente de la verdad: el espejo de CSHP (SQL). Si la llamada es de otro cliente/SKU, no se guarda.
         const esp = await confirmarEnEspejo(numero, t)
         if (esp.estado === 'distinta') throw Object.assign(new Error(`el espejo de CSHP no coincide: ${esp.detalle}`), { despuesDeAceptar: true, numero })
+        if (esp.estado === 'sin_nc') throw Object.assign(new Error(`${numero} existe pero NO quedó en NC Autorizada: ${esp.detalle}. Pasarla a 110 a mano con "Solicitud #${t.correlativo}"`), { despuesDeAceptar: true, numero })
         if (esp.estado === 'ok') console.log(`   🔎 Confirmada en el espejo de CSHP (${esp.detalle})`)
         else console.log(`   ℹ️ Sin confirmar en el espejo (${esp.detalle}); el dashboard la revisará`)
         const avisoEspejo = esp.estado === 'sin_respuesta' ? `Sin confirmar en el espejo de CSHP (${esp.detalle}). Revisar en el dashboard.` : null
