@@ -451,7 +451,29 @@ async function crearLlamada(page, codigoCliente, equipo, cita) {
 
   // ─── A partir de aquí la llamada puede quedar creada: NUNCA reintentar automáticamente ───
   const numero = await aceptarYLeerNumero(page, comentario)
+  // CSHP a veces muestra OTRA llamada creada al mismo tiempo en otro centro (pasó con LLM21-329485, Cobán).
+  // Antes de pegar el número a la cita, confirmar que la llamada en pantalla es la nuestra.
+  await verificarLlamadaCreada(page, numero, codigoCliente, equipo, cita)
   return numero
+}
+
+/** La llamada que CSHP muestra tras Aceptar debe tener nuestro cliente, SKU y centro; si no, NO se usa el número */
+async function verificarLlamadaCreada(page, numero, codigoCliente, equipo, cita) {
+  await esperarCSHP(page)
+  const r = await page.evaluate(() => {
+    const vals = [...document.querySelectorAll('input, textarea')].map((e) => (e.value || '').trim()).filter(Boolean)
+    const centros = [...document.querySelectorAll('select')].map((el) => (el.options[el.selectedIndex]?.textContent || '').trim())
+    return { vals, centros }
+  })
+  const norm = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const fallas = []
+  if (!r.vals.includes(codigoCliente)) fallas.push(`cliente distinto de ${codigoCliente}`)
+  if (!r.vals.some((v) => v.toUpperCase() === String(equipo.sku).toUpperCase())) fallas.push(`SKU distinto de ${equipo.sku}`)
+  if (!r.centros.some((c) => norm(c) === norm(CENTRO))) fallas.push(`centro distinto de ${CENTRO} (${r.centros.filter(Boolean).slice(0, 2).join(' / ')})`)
+  if (!fallas.length) return
+  await page.screenshot({ path: `capturas/numero-ajeno-${cita.numero}-${equipo.orden}.png`, fullPage: true }).catch(() => {})
+  throw new ParaRevision(`CSHP mostró la llamada ${numero}, pero no es de esta cita (${fallas.join('; ')}). ` +
+    `La llamada de la cita PUDO haberse creado: buscarla en CSHP por cliente ${codigoCliente} y SKU ${equipo.sku} ANTES de reintentar`)
 }
 
 /**
