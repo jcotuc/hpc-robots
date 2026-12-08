@@ -160,11 +160,12 @@ def sku_txt(v):
     return s[:-2] if s.endswith(".0") and s[:-2].isdigit() else s
 
 
-def a_filas(df, prefijos):
-    """DataFrame de Kardex → filas CS/KB agrupadas por bodega+ubicación+sku. Devuelve (filas, invalidas)."""
+def a_filas(df, prefijos, activas=frozenset()):
+    """DataFrame de Kardex → filas agrupadas por bodega+ubicación+sku: las CS/KB (Nodus) y TODAS las de las
+    bodegas activas en inv_bodegas. Devuelve (filas, invalidas, conteo de filas válidas por bodega)."""
     if list(df.columns)[:5] != COLUMNAS:
         raise RuntimeError(f"Columnas inesperadas en ExistenciaWMS: {list(df.columns)} (esperaba {COLUMNAS})")
-    agrup, invalidas = {}, 0
+    agrup, invalidas, conteo = {}, 0, {}
     for r in df.itertuples(index=False):
         ubic = str(r.Ubicacion or "").strip().upper()
         sku = sku_txt(r.Codigo).upper()
@@ -176,7 +177,9 @@ def a_filas(df, prefijos):
         if not ubic or not sku or ex != ex:
             invalidas += 1
             continue
-        if not any(ubic.startswith(p) for p in prefijos):
+        if bod:
+            conteo[bod] = conteo.get(bod, 0) + 1
+        if not (any(ubic.startswith(p) for p in prefijos) or bod in activas):
             continue
         k = (bod, ubic, sku)
         if k in agrup:
@@ -185,7 +188,7 @@ def a_filas(df, prefijos):
             agrup[k] = {"sku": sku, "ubicacion": ubic, "bodega": bod or None,
                         "descripcion": (str(r.Descripcion).strip() if r.Descripcion is not None else None) or None,
                         "existencia": ex}
-    return list(agrup.values()), invalidas
+    return list(agrup.values()), invalidas, conteo
 
 
 def cerrar_kardex():
@@ -301,8 +304,18 @@ def main():
             df = extraer_existencia_wms(opcion="con", salida=SALIDAS / f"existencia_wms_{datetime.now():%Y%m%d_%H%M}.xlsx")
         log.info(f"   Kardex devolvió {len(df)} filas en {time.time() - t0:.0f}s")
 
-        filas, invalidas = a_filas(df, prefijos)
-        log.info(f"   {len(filas)} filas {'/'.join(prefijos)} (todas las bodegas) · {invalidas} inválidas")
+        try:
+            activas = {str(b["codigo"]).upper() for b in sb.get("inv_bodegas?select=codigo&activa=is.true") or []}
+        except Exception as e:
+            activas = set()
+            log.info(f"   (sin inventario de centros: {str(e)[:120]})")
+        filas, invalidas, conteo = a_filas(df, prefijos, activas)
+        log.info(f"   {len(filas)} filas a subir: {'/'.join(prefijos)} de Nodus + {len(activas)} bodega(s) activa(s) · {invalidas} inválidas")
+        if conteo and not desde_archivo:
+            try:
+                sb.rpc("inv_registrar_bodegas", {"_conteo": conteo})
+            except Exception as e:
+                log.info(f"   (no se pudieron registrar las bodegas vistas: {str(e)[:120]})")
         if not filas:
             raise RuntimeError("Kardex no trajo ubicaciones CS/KB: no se toca nada")
         if invalidas > max(20, len(df) * 0.01):
@@ -337,6 +350,16 @@ def main():
         mon.evento("ok", txt)
         if r.get("revisar"):
             mon.evento("info", f"REVISAR {r['revisar']} SKU/ubicación con diferencia que no se corrige sola (carga #{carga_id})")
+        if activas and not desde_archivo and not args.corroborar:
+            ri = sb.rpc("inv_kardex_aplicar", {"_carga_id": carga_id})
+            for b in ri.get("bodegas", []):
+                if b.get("estado") != "aplicada":
+                    log.info(f"   ⚠️ Bodega {b['bodega']} NO actualizada: trajo {b.get('filas')} filas vs {b.get('anterior')} antes")
+            txt_inv = f"Inventario centros: {ri.get('aplicadas')} bodega(s) actualizada(s), {ri.get('omitidas')} omitida(s)"
+            log.info(f"✅ {txt_inv}")
+            resumen(f"OK {txt_inv}")
+            if ri.get("omitidas"):
+                mon.evento("info", f"REVISAR {txt_inv}")
         mon.estado("esperando", f"{r.get('revisar')} a revisar · {r.get('actualizar', 0) + r.get('nuevo', 0) + r.get('a_cero', 0)} diferencias")
         return 0
     except Exception as e:
