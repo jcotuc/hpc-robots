@@ -28,7 +28,7 @@
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 import { crearMonitor } from '../shared/monitor.mjs'
-import { loginCSHP } from '../shared/cshp-llamada.mjs'
+import { loginCSHP, abrirLlamadaCSHP } from '../shared/cshp-llamada.mjs'
 import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync, writeFileSync, existsSync, utimesSync } from 'node:fs'
 
 // ─── Configuración ───────────────────────────────────────────────────────────
@@ -231,7 +231,10 @@ async function crearLlamada(page, t) {
   await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption('102'); await esperar(page)
 
   // 7. Comentario (estado en que ingresa la máquina)
-  await page.locator('#FrmLLamadasServ_TxtComentario').fill([t.descripcion_problema, t.descripcion_sku].filter(Boolean).join('\n'))
+  const com = page.locator('#FrmLLamadasServ_TxtComentario')
+  await com.fill([t.descripcion_problema, t.descripcion_sku].filter(Boolean).join('\n'))
+  await com.press('Tab').catch(() => {})   // salir del cuadro: si no, el postback del texto "se come" el Aceptar
+  await esperar(page, 1_000)
 
   // 8. Llamada Logística AL FINAL (si va primero, su recarga deja el formulario sin guardar)
   await page.getByRole('radio', { name: 'Llamada Logística' }).check(); await esperar(page, 800)
@@ -246,8 +249,9 @@ async function crearLlamada(page, t) {
   const cantForm = await page.locator('#FrmLLamadasServ_TxtCantidad').inputValue()
   if (cantForm !== cant) throw new Error(`Cantidad en el formulario ${cantForm}, ticket ${cant}`)
 
-  // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar solo)
-  await esperar(page)
+  // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar sin confirmar en el espejo)
+  await esperar(page, 1_000)
+  const aceptoEn = Date.now()
   await page.locator('#FrmLLamadasServ_CmdAceptar').click()   // igual que la grabación
   await esperar(page, 1_500)
 
@@ -269,7 +273,82 @@ async function crearLlamada(page, t) {
   if (/duplicat|ya existe|already/i.test(avisoPantalla)) throw Object.assign(new Error(`CSHP: ${avisoPantalla}`), { duplicado: true })
   if (!/^LL[A-Z]?\d+-\d+$/i.test(numero)) throw fallaN(`Número con formato raro: "${numero}"`)
   if (numero === numeroAntes) throw fallaN(`El Número no cambió al guardar (${numero})`)
-  return { numero }
+
+  // ¿Quedó guardada? Si sí, CSHP muestra "Cambiar Status". Si no (el clic se perdió), el Número que se ve es
+  // el último que creó cualquier usuario. Solo se vuelve a dar Aceptar UNA vez, y solo si el espejo confirma
+  // que no existe ninguna llamada nueva de este cliente y SKU (así nunca se duplica).
+  const guardada = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)
+  if (guardada) return { numero }
+  console.log(`   ⚠ CSHP no guardó la llamada (el ${numero} en pantalla no es de este ticket). Confirmando en el espejo…`)
+  const existe = await llamadaNuevaEnEspejo(t, aceptoEn)
+  if (existe === null) throw Object.assign(fallaN(`CSHP no guardó la llamada y el espejo no pudo confirmar si existe`), { incierta: true, aceptoEn })
+  if (existe) return { numero: existe, abrir: true }   // sí se creó: se abre y se completa el 110
+  console.log('   ↻ El espejo confirma que no se creó: Aceptar otra vez (una sola vez)')
+  await esperar(page, 1_000)
+  await clic(page, '#FrmLLamadasServ_CmdAceptar')
+  await esperar(page, 1_500)
+  const ok2 = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)
+  const numero2 = await leer(page, '#FrmLLamadasServ_TxtCodigo')
+  if (!ok2) throw Object.assign(falla(`CSHP tampoco guardó al segundo Aceptar${numero2 ? ` (en pantalla ${numero2})` : ''}`), { numero: numero2 || numero, incierta: true, aceptoEn })
+  if (!/^LL[A-Z]?\d+-\d+$/i.test(numero2)) throw Object.assign(falla(`Número con formato raro: "${numero2}"`), { numero: numero2 })
+  return { numero: numero2 }
+}
+
+/** Status actual de una llamada en el espejo (pide refrescarla). → '110', otro código, o null si no se sabe */
+async function statusEnEspejo(numero) {
+  if (!espejo) return null
+  await espejo.from('cshp_refrescar').insert({ llamada: numero }).then(() => {}, () => {})
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 3_000))
+    const { data } = await espejo.from('cshp_llamadas').select('cod_status').eq('num_documento', numero).maybeSingle()
+    if (String(data?.cod_status) === '110') return '110'
+  }
+  const { data } = await espejo.from('cshp_llamadas').select('cod_status').eq('num_documento', numero).maybeSingle()
+  return data ? String(data.cod_status) : null
+}
+
+/** Confirma TODAS las llamadas creadas en la corrida con una sola espera:
+ *  cliente + SKU + status 110 en el espejo. → Map(numero → { estado: ok|distinta|sin_nc|sin_respuesta, detalle }) */
+async function confirmarLote(creadas) {
+  const res = new Map()
+  if (!espejo || !ES_PROD) return res
+  const nums = creadas.map((c) => c.numero)
+  await espejo.from('cshp_refrescar').insert(nums.map((llamada) => ({ llamada }))).then(() => {}, () => {})
+  const hasta = Date.now() + Math.max(ESPEJO_ESPERA_SEG, 30 + nums.length * 3) * 1000
+  while (Date.now() < hasta) {
+    const { data } = await espejo.from('cshp_llamadas').select('num_documento, cod_cliente, sku, cod_status').in('num_documento', nums)
+    for (const c of creadas) {
+      const d = (data ?? []).find((x) => x.num_documento === c.numero)
+      if (!d) continue
+      const cli = String(d.cod_cliente ?? '').toUpperCase(), sku = String(d.sku ?? '')
+      if (cli !== String(c.t.codigo_cliente).toUpperCase() || sku !== String(c.t.sku_reportado))
+        res.set(c.numero, { estado: 'distinta', detalle: `en CSHP ${c.numero} es de ${cli || '?'} / SKU ${sku || '?'}` })
+      else if (String(d.cod_status) === '110') res.set(c.numero, { estado: 'ok', detalle: 'cliente, SKU y 110' })
+      else res.set(c.numero, { estado: 'sin_nc', detalle: `status ${d.cod_status}` })
+    }
+    if (creadas.every((c) => ['ok', 'distinta'].includes(res.get(c.numero)?.estado))) break
+    await new Promise((r) => setTimeout(r, 4_000))
+  }
+  return res
+}
+
+/** ¿Existe en el espejo una llamada de este cliente y SKU en el centro, creada desde `desdeMs`?
+ *  Espera a que el espejo se actualice después de ese momento. → número | '' (no existe) | null (no se puede saber) */
+async function llamadaNuevaEnEspejo(t, desdeMs) {
+  if (!espejo) return null
+  const hasta = Date.now() + 60_000
+  while (Date.now() < hasta) {
+    const { data: est } = await espejo.from('cshp_sync_estado').select('ultima_sync').eq('id', 1).maybeSingle()
+    if (est?.ultima_sync && new Date(est.ultima_sync).getTime() > desdeMs + 5_000) {
+      const { data, error } = await espejo.from('cshp_llamadas').select('num_documento, fecha')
+        .eq('cod_cliente', String(t.codigo_cliente).toUpperCase()).eq('sku', String(t.sku_reportado)).eq('cod_centro', CENTRO)
+        .gte('fecha', new Date(desdeMs - 5 * 60_000).toISOString()).limit(5)
+      if (error) return null
+      return data?.[0]?.num_documento ?? ''
+    }
+    await new Promise((r) => setTimeout(r, 4_000))
+  }
+  return null   // el espejo no se actualizó a tiempo
 }
 
 /** Igual que la grabación: sobre la MISMA pantalla, justo después de Aceptar.
@@ -362,89 +441,156 @@ async function main() {
     if (/Executable doesn't exist/i.test(e.message)) throw new Error('Falta el navegador de Playwright. Corre: npx.cmd playwright install chromium')
     throw e
   }
-  let ok = 0, revisar = 0, detener = null, ctx = null, page = null
+  let ok = 0, revisar = 0, detener = null, ctx = null, page = null, seguidos = 0, enSesion = 0
+  const creadas = []          // { t, numero } con 110 registrado: se confirman todas juntas en el espejo al final
+  const inciertas = []        // Aceptar sin confirmar: se revisan al final, cuando el espejo ya se actualizó
+
+  // Una sola sesión de CSHP para toda la corrida (antes: login por ticket). Se renueva tras un error o cada 25.
+  async function nuevaSesion() {
+    await ctx?.close().catch(() => {})
+    ctx = await browser.newContext()
+    page = await ctx.newPage()
+    // Ventanas de JavaScript (alert/confirm) de CSHP: se anotan; DIALOGOS_ACEPTAR=1 en .env las acepta.
+    page.on('dialog', async (d) => {
+      console.log(`   💬 Ventana de CSHP (${d.type()}): "${d.message()}" → ${process.env.DIALOGOS_ACEPTAR === '1' ? 'ACEPTADA' : 'cancelada'}`)
+      await (process.env.DIALOGOS_ACEPTAR === '1' ? d.accept() : d.dismiss()).catch(() => {})
+    })
+    await loginCSHP(page, BASE, USUARIO, PASSWORD)
+    enSesion = 0
+  }
+
+  // Pasa a 110 una llamada que ya existe. Si falla, la vuelve a abrir (sesión nueva) y reintenta una vez;
+  // antes de reintentar pregunta al espejo si el 110 ya quedó (para no registrarlo dos veces).
+  async function completarNC(t, numero, enPantalla) {
+    for (let intento = 1; intento <= 2; intento++) {
+      try {
+        if (!enPantalla || intento > 1) await abrirLlamadaCSHP(page, BASE, numero)
+        await cambiarANC(page, t)
+        return
+      } catch (e) {
+        const st = await statusEnEspejo(numero)
+        if (st === '110') { console.log(`   ✅ El espejo ya muestra ${numero} en 110`); return }
+        if (intento === 2) throw e
+        console.log(`   ↻ No quedó el 110 (${e.message}). Se abre ${numero} y se reintenta`)
+        await nuevaSesion()
+      }
+    }
+  }
+
+  // Guarda en la app una llamada creada con el 110 registrado (se confirma en el espejo al final)
+  async function guardarCreada(t, numero, tag) {
+    const e1 = await actualizar(t.id, { sync_status: 'synced', synced_at: ahora(), external_id: numero, sync_error: null })
+    if (e1) throw Object.assign(new Error(`${numero} creada y en NC en CSHP, pero no se guardó en la app: ${e1.message}`), { critico: true, numero })
+    creadas.push({ t, numero, tag })
+    console.log(`✅ ${tag} → ${numero}`)
+  }
+
+  async function procesar(t, tag) {
+    let r
+    try { r = await crearLlamada(page, t) }
+    catch (e) {
+      if (e.incierta) {
+        // Se marca en Revisar YA (si la corrida se cae, nunca vuelve sola a la cola y no se duplica)
+        await actualizar(t.id, { sync_status: 'needs_review', sync_error: `${new Date().toLocaleString('es-GT')} · Verificando en el espejo: ${e.message}`, ...(e.numero ? { external_id_anterior: e.numero } : {}) })
+        inciertas.push({ t, tag, aceptoEn: e.aceptoEn, numeroPantalla: e.numero })
+        console.log(`   ⏳ Se revisa al final contra el espejo: ${e.message}`)
+        return 'incierta'
+      }
+      throw e
+    }
+    const numero = r.numero
+    const usado = await numeroYaUsado(numero, t.id)
+    if (usado.length) throw Object.assign(new Error(`${numero} ya lo tiene la solicitud #${usado.join(', #')}`), { despuesDeAceptar: true, numero })
+    console.log(`   📝 Llamada ${numero}${r.abrir ? ' (confirmada en el espejo)' : ''}`)
+    try { await completarNC(t, numero, !r.abrir) }
+    catch (e) {
+      // La llamada SÍ existe y es de este ticket: se guarda con su número y queda "falta NC" (Revisar en el dashboard)
+      await actualizar(t.id, { sync_status: 'synced', synced_at: ahora(), external_id: numero, sync_error: `${numero} creada, pero no se pudo pasar a NC Autorizada (110): ${e.message}` })
+      throw Object.assign(new Error(`${numero} creada, falta el 110: ${e.message}`), { yaGuardado: true, numero })
+    }
+    console.log(`   ✅ CSHP registró TLS - NC Autorizada (Solicitud #${t.correlativo})`)
+    await guardarCreada(t, numero, tag)
+    return 'ok'
+  }
+
   try {
+    try { await nuevaSesion() }
+    catch (e) { tickets.forEach((t) => tocados.delete(t.id)); throw new Error(`No se pudo iniciar sesión en CSHP: ${e.message}`) }
+
     for (const t of tickets) {
       if (detener) break
       const tag = `#${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado}`
-      // Corridas largas (todas las pendientes): mantener vivos el candado (<1 h = corrida viva)
-      // y la reserva de los que faltan (<10 min), para que otra corrida no los tome a medias.
+      // Corridas largas: mantener vivos el candado y la reserva de los que faltan (otra corrida no los toma)
       try { utimesSync(CANDADO, new Date(), new Date()) } catch {}
       const faltan = tickets.filter((x) => !tocados.has(x.id) && x.id !== t.id).map((x) => x.id)
       if (faltan.length) await supabase.from('garantias_manuales').update({ last_sync_attempt_at: ahora() })
         .in('id', faltan).eq('sync_status', 'pending').then(() => {}, () => {})
-      // Confirmar que este ticket sigue pendiente justo antes de tocar CSHP
+      // Confirmar que sigue pendiente justo antes de tocar CSHP
       const { data: sigue } = await supabase.from('garantias_manuales').update({ last_sync_attempt_at: ahora() })
         .eq('id', t.id).eq('sync_status', 'pending').eq('record_status', 'NDC').eq('deleted', false).select('id')
-      if (!sigue?.length) { console.log(`\n⏭ ${tag}: ya no está pendiente (lo cambiaron en la app); se salta`); tocados.add(t.id); continue }
       tocados.add(t.id)
+      if (!sigue?.length) { console.log(`\n⏭ ${tag}: ya no está pendiente (lo cambiaron en la app); se salta`); continue }
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)
-      let numero = null
-      // Sesión nueva de CSHP por ticket: el formulario nunca queda ligado a la llamada anterior
-      await ctx?.close().catch(() => {})
-      ctx = await browser.newContext()
-      page = await ctx.newPage()
-      // Ventanas de JavaScript (alert/confirm) de CSHP: Playwright las CANCELA solo si nadie las atiende.
-      // Se anotan con su texto; DIALOGOS_ACEPTAR=1 en .env las acepta (solo cuando sepamos cuál es).
-      page.on('dialog', async (d) => {
-        console.log(`   💬 Ventana de CSHP (${d.type()}): "${d.message()}" → ${process.env.DIALOGOS_ACEPTAR === '1' ? 'ACEPTADA' : 'cancelada'}`)
-        await (process.env.DIALOGOS_ACEPTAR === '1' ? d.accept() : d.dismiss()).catch(() => {})
-      })
+      if (++enSesion > 25) await nuevaSesion().catch(() => {})
+
       try {
-        await loginCSHP(page, BASE, USUARIO, PASSWORD)
+        const res = await procesar(t, tag)
+        if (res === 'ok') { ok++; mon.ok(null, `garantia_ndc · ${tag} · NC autorizada`) }
+        seguidos = 0
       } catch (e) {
-        tocados.delete(t.id); detener = `No se pudo iniciar sesión en CSHP: ${e.message}`; break
-      }
-      try {
-        ;({ numero } = await crearLlamada(page, t))
-        const usado = await numeroYaUsado(numero, t.id)
-        if (usado.length) throw Object.assign(new Error(`${numero} ya lo tiene la solicitud #${usado.join(', #')}`), { despuesDeAceptar: true, numero })
-        console.log(`   📝 CSHP dio el número ${numero}`)
-
-        // Cambio de status de una vez, sobre la misma pantalla (grabación). Si la ventana de status no
-        // aparece, la llamada no quedó guardada: no se guarda el número y se detiene la corrida.
-        try {
-          await cambiarANC(page, t)
-        } catch (e) {
-          throw Object.assign(new Error(`no se pudo pasar ${numero} a NC Autorizada (revisar en CSHP si la llamada existe): ${e.message}`), { despuesDeAceptar: true, numero })
-        }
-        console.log('   ✅ CSHP registró TLS - NC Autorizada en el log (Solicitud #' + t.correlativo + ')')
-
-        // Fuente de la verdad: el espejo de CSHP (SQL). Si la llamada es de otro cliente/SKU, no se guarda.
-        const esp = await confirmarEnEspejo(numero, t)
-        if (esp.estado === 'distinta') throw Object.assign(new Error(`el espejo de CSHP no coincide: ${esp.detalle}`), { despuesDeAceptar: true, numero })
-        if (esp.estado === 'sin_nc') throw Object.assign(new Error(`${numero} existe pero NO quedó en NC Autorizada: ${esp.detalle}. Pasarla a 110 a mano con "Solicitud #${t.correlativo}"`), { despuesDeAceptar: true, numero })
-        if (esp.estado === 'ok') console.log(`   🔎 Confirmada en el espejo de CSHP (${esp.detalle})`)
-        else console.log(`   ℹ️ Sin confirmar en el espejo (${esp.detalle}); el dashboard la revisará`)
-        const avisoEspejo = esp.estado === 'sin_respuesta' ? `Sin confirmar en el espejo de CSHP (${esp.detalle}). Revisar en el dashboard.` : null
-
-        const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero, sync_error: avisoEspejo })
-        if (e1) {   // la llamada existe en CSHP pero no quedó guardada en Supabase: NUNCA reintentar
-          console.error(`⚠️ ${tag}: ${numero} creada y en NC en CSHP, pero no se guardó en Supabase (${e1.message})`)
-          await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: numero, sync_error: `${numero} creada y en NC en CSHP, pero no se guardó en la app: ${e1.message}` })
-          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · en CSHP pero no se guardó en Supabase`)
-          detener = `${tag}: ${numero} no se guardó en Supabase`; continue
-        }
-        console.log(`✅ ${tag} → ${numero}`)
-        ok++; mon.ok(numero, `garantia_ndc · ${tag} · NC autorizada`)
-      } catch (e) {
-        await page.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
-        if (e.duplicado) {
+        seguidos++
+        await page?.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
+        revisar++
+        if (e.critico) {
+          await actualizar(t.id, { sync_status: 'needs_review', external_id_anterior: e.numero, sync_error: e.message })
+          console.error(`⚠️ ${tag}: ${e.message}`)
+          detener = `${tag}: ${e.message}`
+        } else if (e.yaGuardado) {
+          console.error(`🟧 ${tag}: ${e.message} → queda en Revisar con su llamada`)
+        } else if (e.duplicado) {
           await actualizar(t.id, { sync_status: 'duplicated', sync_error: e.message })
           console.error(`❌ ${tag}: CSHP dice que ya existe — ${e.message}`)
-          revisar++; mon.revisar(null, `garantia_ndc · ${tag} · CSHP: ya existe`)
         } else if (e.despuesDeAceptar) {
-          // Pudo crearse en CSHP: no se guarda el número y no se reintenta solo
-          await actualizar(t.id, { sync_status: 'needs_review', sync_error: `${new Date().toLocaleString('es-GT')} · ${e.message}`, ...(numero || e.numero ? { external_id_anterior: numero || e.numero } : {}) })
-          console.error(`🛑 ${tag}: REVISAR EN CSHP antes de reintentar — ${e.message}`)
-          revisar++; mon.revisar(numero, `garantia_ndc · ${tag} · revisar en CSHP: ${e.message}`)
-          detener = `${tag}: ${e.message}`
+          await actualizar(t.id, { sync_status: 'needs_review', sync_error: `${new Date().toLocaleString('es-GT')} · ${e.message}`, ...(e.numero ? { external_id_anterior: e.numero } : {}) })
+          console.error(`🛑 ${tag}: revisar en CSHP — ${e.message}`)
         } else {
+          // Antes de Aceptar: nada se guardó en CSHP → vuelve a la cola (3 intentos en total)
           const intentos = (t.sync_retries ?? 0) + 1
           await actualizar(t.id, { sync_status: intentos >= 3 ? 'cancelled' : 'pending', sync_retries: intentos, sync_error: `Intento ${intentos}/3 (no se guardó nada en CSHP): ${e.message}` })
-          console.error(`❌ ${tag}: intento ${intentos}/3 (no se guardó nada en CSHP) — ${e.message}`)
-          revisar++; mon.revisar(null, `garantia_ndc · ${tag} · intento ${intentos}/3: ${e.message}`)
+          console.error(`❌ ${tag}: intento ${intentos}/3, sin cambios en CSHP — ${e.message}`)
+          if (intentos < 3) revisar--
+        }
+        mon.revisar(e.numero ?? null, `garantia_ndc · ${tag} · ${e.message}`)
+        if (seguidos >= 3) detener = `3 solicitudes seguidas con error (la última: ${tag}: ${e.message})`
+        else await nuevaSesion().catch((x) => { detener = `No se pudo iniciar sesión en CSHP: ${x.message}` })
+      }
+    }
+
+    // ── Al final: las que quedaron inciertas (Aceptar sin confirmar), ya con el espejo actualizado ──
+    if (inciertas.length) {
+      console.log(`\n🔁 Revisando ${inciertas.length} solicitud(es) que quedaron incompletas…`)
+      for (const x of [...inciertas]) {
+        const existe = await llamadaNuevaEnEspejo(x.t, x.aceptoEn)
+        try {
+          if (existe) {
+            console.log(`\n⏳ ${x.tag}: el espejo muestra la llamada ${existe} → completar el 110`)
+            await completarNC(x.t, existe, false)
+            await guardarCreada(x.t, existe, x.tag); ok++
+          } else if (existe === '') {
+            console.log(`\n⏳ ${x.tag}: no se creó → se intenta de nuevo`)
+            await nuevaSesion()
+            const res = await procesar(x.t, x.tag)
+            if (res === 'ok') ok++
+            else throw new Error('CSHP volvió a no guardar la llamada')
+          } else {
+            throw new Error('el espejo no responde: no se puede confirmar si la llamada existe')
+          }
+        } catch (e) {
+          revisar++
+          await actualizar(x.t.id, { sync_status: 'needs_review', sync_error: `${new Date().toLocaleString('es-GT')} · ${e.message}`, ...(x.numeroPantalla ? { external_id_anterior: x.numeroPantalla } : {}) })
+          console.error(`🛑 ${x.tag}: revisar en CSHP — ${e.message}`)
+          mon.revisar(null, `garantia_ndc · ${x.tag} · ${e.message}`)
         }
       }
     }
@@ -452,9 +598,32 @@ async function main() {
     await liberar().catch(() => {})
     await browser.close()
   }
+
+  // ── Confirmación en lote contra el espejo (fuente de la verdad): una sola espera para todas ──
+  if (creadas.length) {
+    const res = await confirmarLote(creadas)
+    for (const c of creadas) {
+      const r = res.get(c.numero)
+      if (r?.estado === 'ok') await actualizar(c.t.id, { sync_status: 'status_updated', sync_error: null })
+      else if (r?.estado === 'distinta') {
+        ok--; revisar++
+        await actualizar(c.t.id, { sync_status: 'needs_review', external_id: null, external_id_anterior: c.numero, sync_error: `El espejo de CSHP no coincide: ${r.detalle}` })
+        console.error(`🛑 ${c.tag}: el espejo no coincide (${r.detalle}) → Revisar`)
+      } else if (r?.estado === 'sin_nc') {
+        ok--; revisar++
+        await actualizar(c.t.id, { sync_error: `${c.numero} existe pero el espejo no la muestra en 110 (${r.detalle})` })
+        console.error(`🟧 ${c.tag}: ${c.numero} sin 110 en el espejo → queda en Revisar (falta NC)`)
+      } else {
+        await actualizar(c.t.id, { sync_status: 'status_updated', sync_error: 'Sin confirmar en el espejo de CSHP al terminar la corrida; el dashboard la valida.' })
+      }
+    }
+    const conf = [...res.values()].filter((r) => r.estado === 'ok').length
+    console.log(`\n🔎 Espejo de CSHP: ${conf} de ${creadas.length} confirmadas (cliente, SKU y 110)`)
+  }
+
   if (detener) {
     console.error(`\n⛔ CORRIDA DETENIDA — ${detener}`)
-    console.error('   Los tickets que faltaban siguen en pending y no se tocaron. Revisar antes de volver a correr.')
+    console.error('   Las que faltaban siguen en la cola sin tocar.')
     mon.revisar(null, `garantia_ndc · corrida detenida: ${detener}`)
     pausar(detener)
     console.error('   ⏸ La tarea programada queda en pausa hasta que alguien corra correr.cmd a mano.')

@@ -31,6 +31,15 @@ alguien revise el dashboard y corra `correr.cmd` a mano (eso quita la pausa). As
 
 Log en `logs\AAAA-MM-DD.log`, capturas de error en `capturas\`.
 
+## Eficiencia y reintentos (9-dic-2026)
+- **Una sola sesión de CSHP** para toda la corrida (se renueva tras un error o cada 25 solicitudes).
+- **Confirmación en lote** contra el espejo al final (una sola espera para todas), no una espera por solicitud.
+- **No se detiene por una solicitud**: sigue con las demás. Solo se detiene (y deja `.pausa-garantias`) si falla el login o hay 3 errores seguidos.
+- **Reintenta las incompletas sin duplicar**:
+  - Aceptar no guardó (CSHP muestra un número ajeno) → el espejo confirma que no se creó → Aceptar otra vez (1 vez). Si el espejo no puede confirmarlo en ese momento, se revisa **al final de la corrida**: si no existe se vuelve a crear; si existe se completa.
+  - La llamada se creó pero no quedó el 110 → se abre la llamada y se reintenta el 110 (antes pregunta al espejo si ya quedó).
+  - Si aun así no se puede, queda en Revisar con su motivo (y con su número si la llamada sí existe).
+
 ## Protecciones (dic-2026)
 Se agregaron tras encontrar ~140 tickets con números de llamada repetidos o de otros clientes.
 1. **Candado** `.sync.lock`: nunca dos corridas a la vez.
