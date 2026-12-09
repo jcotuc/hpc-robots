@@ -313,6 +313,20 @@ async function crearLlamada(page, t) {
   return { numero: numero2 }
 }
 
+/** Llamada ya creada para este ticket en una corrida anterior que se cortó (ver procesar). → número o null */
+async function llamadaPreviaEnEspejo(t) {
+  if (!espejo) return null
+  const { data, error } = await espejo.from('cshp_llamadas').select('num_documento, fecha')
+    .eq('cod_cliente', String(t.codigo_cliente).toUpperCase()).eq('sku', String(t.sku_reportado)).eq('cod_centro', CENTRO)
+    .gte('fecha', new Date(new Date(t.created_at).getTime() - 60 * 60_000).toISOString()).order('fecha').limit(10)
+  if (error || !data?.length) return null
+  for (const d of data) {
+    const usado = await numeroYaUsado(d.num_documento, t.id)
+    if (!usado.length) return d.num_documento
+  }
+  return null
+}
+
 /** Status actual de una llamada en el espejo (pide refrescarla). → '110', otro código, o null si no se sabe */
 async function statusEnEspejo(numero) {
   if (!espejo) return null
@@ -512,6 +526,17 @@ async function main() {
   }
 
   async function procesar(t, tag) {
+    // Antes de crear: ¿ya existe en CSHP una llamada de este ticket (corrida cortada a la mitad)?
+    // Si el espejo tiene una del mismo cliente+SKU en HPCS016 desde que se subió el ticket y ninguna otra
+    // solicitud la tiene, se completa esa en vez de crear otra (nunca se duplica).
+    const previa = await llamadaPreviaEnEspejo(t)
+    if (previa) {
+      console.log(`   ♻ Ya existe ${previa} en CSHP para este ticket (corrida anterior incompleta) → completar el 110`)
+      await completarNC(t, previa, false)
+      console.log(`   ✅ CSHP registró TLS - NC Autorizada (Solicitud #${t.correlativo})`)
+      await guardarCreada(t, previa, tag)
+      return 'ok'
+    }
     let r
     try { r = await crearLlamada(page, t) }
     catch (e) {
