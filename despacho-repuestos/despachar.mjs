@@ -46,7 +46,7 @@ if (ES_PROD && PRUEBA) { console.error('❌ --prueba solo se permite en QA'); pr
 if (APP && (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)) { console.error('❌ Falta SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY de la app en .env'); process.exit(1) }
 const sb = APP ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }) : null
 await salirSiKardex('despacho-repuestos')   // pausa mientras Kardex actualiza inventario en esta PC
-const mon = crearMonitor('despacho-repuestos', { activo: APP && ES_PROD && Boolean(process.env.MONITOR_SUPABASE_URL), centro: 'Nodus' })
+const mon = crearMonitor('despacho-repuestos', { intervaloSeg: 60, activo: APP && ES_PROD && Boolean(process.env.MONITOR_SUPABASE_URL), centro: 'Nodus' })
 
 // ─── Logs ──────────────────────────────────────────────────────────────────
 const ahora = () => new Date().toISOString()

@@ -37,7 +37,7 @@ if (!USUARIO || !PASSWORD) { console.error('❌ Falta CSHP_USUARIO / CSHP_PASSWO
 if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) { console.error('❌ Falta SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (ConsumosCS) en .env'); process.exit(1) }
 if (!SOLO && !PARA.length) { console.error('❌ Falta AUDITOR_PARA (correos que reciben las diferencias) en .env'); process.exit(1) }
 const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
-const mon = crearMonitor('auditor-repuestos', { intervaloSeg: 180, activo: !SOLO, centro: 'Nodus' })
+const mon = crearMonitor('auditor-repuestos', { intervaloSeg: 60, activo: !SOLO, centro: 'Nodus' })
 
 // ─── Fechas y logs (hora de Guatemala) ──────────────────────────────────────
 const horaGT = () => new Date().toLocaleTimeString('es-GT', { timeZone: 'America/Guatemala', hour12: false })

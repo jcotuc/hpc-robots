@@ -52,7 +52,7 @@ const sb = APP ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SER
 await salirSiKardex('solicitud-repuestos')   // pausa mientras Kardex actualiza inventario en esta PC
 
 // Dungeon: solo con MONITOR_SUPABASE_URL propio (el SUPABASE_URL de este robot es el de la app, no el del dungeon)
-const mon = crearMonitor('solicitud-repuestos', { activo: APP && ES_PROD && Boolean(process.env.MONITOR_SUPABASE_URL), centro: 'Nodus' })
+const mon = crearMonitor('solicitud-repuestos', { intervaloSeg: 60, activo: APP && ES_PROD && Boolean(process.env.MONITOR_SUPABASE_URL), centro: 'Nodus' })
 
 // ─── Logs y registro ───────────────────────────────────────────────────────
 const ahora = () => new Date().toISOString()
