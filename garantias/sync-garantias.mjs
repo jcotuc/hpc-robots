@@ -80,6 +80,17 @@ function tomarCandado() {
 }
 const soltarCandado = () => { try { unlinkSync(CANDADO) } catch {} }
 
+// ─── Parar a pedido: termina el ticket que está haciendo y se detiene (nunca deja uno a medias) ───
+// Formas: Ctrl+C una vez (dos veces = forzar), o parar.cmd (crea garantias\.parar; sirve también con la tarea oculta).
+const PARAR = '.parar'
+let pidioParar = false
+process.on('SIGINT', () => {
+  if (pidioParar) { console.log('\n⛔ Ctrl+C otra vez: se fuerza la salida (el ticket actual puede quedar a medias)'); process.exit(130) }
+  pidioParar = true
+  console.log('\n⏸ Pausa pedida: termino el ticket actual y me detengo. (Ctrl+C otra vez = forzar)')
+})
+const debeParar = () => pidioParar || existsSync(PARAR)
+
 // ─── Pausa: si una corrida se detuvo, la tarea programada NO vuelve a correr hasta que un humano revise ───
 // (evita que un problema de CSHP mande un ticket a "Revisar" cada 10 minutos).
 // Se quita corriendo correr.cmd a mano (alguien ya revisó) o borrando garantias\.pausa-garantias
@@ -534,6 +545,7 @@ async function main() {
 
     for (const t of tickets) {
       if (detener) break
+      if (debeParar()) { console.log('\n⏸ Corrida pausada a pedido: las que faltan siguen en la cola, sin tocar.'); break }
       const tag = `#${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado}`
       // Corridas largas: mantener vivos el candado y la reserva de los que faltan (otra corrida no los toma)
       try { utimesSync(CANDADO, new Date(), new Date()) } catch {}
@@ -587,7 +599,7 @@ async function main() {
     // ── Al final: las que quedaron inciertas (Aceptar sin confirmar), ya con el espejo actualizado ──
     if (inciertas.length) {
       console.log(`\n🔁 Revisando ${inciertas.length} solicitud(es) que quedaron incompletas…`)
-      for (const x of [...inciertas]) {
+      for (const x of [...inciertas]) {   // aunque se pida pausa: estas se cierran para no dejarlas a medias
         const existe = await llamadaNuevaEnEspejo(x.t, x.aceptoEn)
         try {
           if (existe) {
@@ -649,6 +661,7 @@ async function main() {
   mon.fin(`${ok} NDC sincronizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
 }
 
+try { unlinkSync(PARAR) } catch {}   // un .parar viejo no detiene la corrida nueva
 if (!revisarPausa()) { await mon.flush().catch(() => {}); process.exit(0) }
 if (!tomarCandado()) process.exit(0)
 try { await main() }

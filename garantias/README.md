@@ -22,6 +22,7 @@ notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 | Ver qué tomaría, sin tocar CSHP | `npm.cmd run listar` |
 | QA (navegador visible) | `npm.cmd run qa` |
 | Ver el navegador en producción (diagnóstico) | `node --env-file=.env sync-garantias.mjs --prod --visible --solo 12345` |
+| Pausar sin dejar nada a medias | `Ctrl+C` una vez en la ventana, o doble clic en `parar.cmd` (también para la tarea oculta) |
 | Monitor en vivo (ventana) | doble clic en `monitor-garantias.cmd` (raíz del repo) |
 | Programar (L–S, c/10 min, 7:00–19:00) | `.\programar-tarea.cmd` · quitar: `.\quitar-tarea.cmd` |
 
