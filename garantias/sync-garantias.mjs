@@ -296,9 +296,10 @@ async function crearLlamada(page, t) {
   // ¿Quedó guardada? Si sí, CSHP muestra "Cambiar Status". Si no (el clic se perdió), el Número que se ve es
   // el último que creó cualquier usuario. Solo se vuelve a dar Aceptar UNA vez, y solo si el espejo confirma
   // que no existe ninguna llamada nueva de este cliente y SKU (así nunca se duplica).
-  const guardada = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)
+  // (#17384, 9-dic: CSHP sí guardó pero tardó más de 10 s en mostrar el botón → se espera hasta 25 s)
+  const guardada = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 25_000 }).then(() => true, () => false)
   if (guardada) return { numero }
-  console.log(`   ⚠ CSHP no guardó la llamada (el ${numero} en pantalla no es de este ticket). Confirmando en el espejo…`)
+  console.log(`   ⚠ CSHP no muestra Cambiar Status (en pantalla ${numero}). Confirmando en el espejo si se creó…`)
   const existe = await llamadaNuevaEnEspejo(t, aceptoEn)
   if (existe === null) throw Object.assign(fallaN(`CSHP no guardó la llamada y el espejo no pudo confirmar si existe`), { incierta: true, aceptoEn })
   if (existe) return { numero: existe, abrir: true }   // sí se creó: se abre y se completa el 110
