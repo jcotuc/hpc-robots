@@ -29,7 +29,7 @@ import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 import { crearMonitor } from '../shared/monitor.mjs'
 import { loginCSHP } from '../shared/cshp-llamada.mjs'
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync, writeFileSync, existsSync, utimesSync } from 'node:fs'
 
 // ─── Configuración ───────────────────────────────────────────────────────────
 const arg = (nombre) => { const i = process.argv.indexOf(nombre); return i > -1 ? process.argv[i + 1] : undefined }
@@ -46,7 +46,7 @@ const CENTRO = (process.env.CSHP_CENTRO || 'HPCS016').trim()          // único 
 const VISIBLE = process.argv.includes('--visible')   // por defecto en segundo plano, como los demás robots (SYNC_HEADLESS ya no se usa)
 const SOLO_LISTAR = process.argv.includes('--solo-listar')
 const PROGRAMADO = process.argv.includes('--programado')   // lo corre la tarea "HPC Garantias" (oculto)
-const MAX = Number(process.env.MAX_GARANTIAS || (PROGRAMADO ? 20 : 50))
+const MAX = Number(process.env.MAX_GARANTIAS) || Infinity   // sin límite: todas las pendientes (MAX_GARANTIAS solo si se quiere limitar)
 const SOLO = String(arg('--solo') || process.env.SOLO_GARANTIAS || process.env.SYNC_ONLY || '')
   .split(/[,\s]+/).map((x) => x.trim()).filter(Boolean).map(Number)
 const ES_PROD = !/tallerqa/i.test(BASE)
@@ -367,6 +367,16 @@ async function main() {
     for (const t of tickets) {
       if (detener) break
       const tag = `#${t.correlativo} ${t.codigo_cliente} SKU ${t.sku_reportado}`
+      // Corridas largas (todas las pendientes): mantener vivos el candado (<1 h = corrida viva)
+      // y la reserva de los que faltan (<10 min), para que otra corrida no los tome a medias.
+      try { utimesSync(CANDADO, new Date(), new Date()) } catch {}
+      const faltan = tickets.filter((x) => !tocados.has(x.id) && x.id !== t.id).map((x) => x.id)
+      if (faltan.length) await supabase.from('garantias_manuales').update({ last_sync_attempt_at: ahora() })
+        .in('id', faltan).eq('sync_status', 'pending').then(() => {}, () => {})
+      // Confirmar que este ticket sigue pendiente justo antes de tocar CSHP
+      const { data: sigue } = await supabase.from('garantias_manuales').update({ last_sync_attempt_at: ahora() })
+        .eq('id', t.id).eq('sync_status', 'pending').eq('record_status', 'NDC').eq('deleted', false).select('id')
+      if (!sigue?.length) { console.log(`\n⏭ ${tag}: ya no está pendiente (lo cambiaron en la app); se salta`); tocados.add(t.id); continue }
       tocados.add(t.id)
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)

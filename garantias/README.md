@@ -25,7 +25,7 @@ notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 | Monitor en vivo (ventana) | doble clic en `monitor-garantias.cmd` (raíz del repo) |
 | Programar (L–S, c/10 min, 7:00–19:00) | `.\programar-tarea.cmd` · quitar: `.\quitar-tarea.cmd` |
 
-**Tarea programada** (`correr-oculto.vbs` → `correr-programado.cmd`, navegador oculto, máx. `MAX_GARANTIAS`=20 por corrida).
+**Tarea programada** (`correr-oculto.vbs` → `correr-programado.cmd`, navegador oculto, todas las pendientes en cada corrida).
 Si una corrida se **detiene** (ticket a Revisar), se crea `.pausa-garantias` y la tarea **no vuelve a correr** hasta que
 alguien revise el dashboard y corra `correr.cmd` a mano (eso quita la pausa). Así un problema de CSHP no manda un ticket a Revisar cada 10 min.
 
