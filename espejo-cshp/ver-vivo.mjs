@@ -29,6 +29,7 @@ const barra = (ms) => { const n = Math.min(25, Math.round(ms / 250)); return '�
 function pintar(l) {
   const ms = msDe(l)
   if (/FRENO/.test(l)) return `${C.rojo}${C.negrita}! ${l}${C.fin}`
+  if (/SIN RED HPC/.test(l)) return `${C.amarillo}⚡ ${l}${C.fin}`
   if (/PAUSADO|Pausado/.test(l)) return `${C.amarillo}${C.negrita}⏸ ${l}${C.fin}`
   if (/ERROR/.test(l)) return `${C.rojo}x ${l}${C.fin}`
   if (ms != null && /ciclo/.test(l)) return `${colorMs(ms)}● ${l}  ${barra(ms)}${C.fin}`

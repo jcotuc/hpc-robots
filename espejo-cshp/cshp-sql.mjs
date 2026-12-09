@@ -27,7 +27,7 @@ export async function conectar() {
       return pool
     } catch (e) {
       pool = null; ultimo = e
-      if (!/origen de datos|data source name|controlador|driver/i.test(String(e?.message))) throw e  // error real (red, permisos): no seguir probando
+      if (!/origen de datos|data source name not found|IM002/i.test(String(e?.message))) throw e  // error real (red, permisos): no seguir probando
     }
   }
   throw new Error(`Ningún driver ODBC de SQL Server funcionó (${lista.join(' / ')}): ${ultimo?.message}`)

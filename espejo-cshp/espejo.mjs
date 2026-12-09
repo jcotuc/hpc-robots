@@ -288,7 +288,7 @@ async function sincronizar() {
   let marca = await leerMarca()
   if (!marca) { log('ERROR: no hay marca. Corre primero --carga-inicial'); mon.error('Falta carga inicial'); return }
   const local = existsSync('estado.json') ? JSON.parse(readFileSync('estado.json', 'utf8')) : {}
-  let total = 0, errores = 0, proxSync = 0, proxRefresco = 0, lentos = 0
+  let total = 0, errores = 0, proxSync = 0, proxRefresco = 0, lentos = 0, paso = '', sinRed = false
   let intervalo = Math.max(SYNC_SEG, local.intervalo || SYNC_SEG)   // el freno se recuerda entre corridas
   mon.trabajando(null, 'Sincronizando CSHP → Supabase')
   if (kk) { try { await kk.from('espejo_ciclos').delete().lt('creado', new Date(Date.now() - 3 * 86400e3).toISOString()) } catch {} }
@@ -296,14 +296,14 @@ async function sincronizar() {
   while (Date.now() < termina) {
     try { utimesSync(LOCK, new Date(), new Date()) } catch {}
     try {
-      if (Date.now() >= proxRefresco) { proxRefresco = Date.now() + REFRESCAR_SEG * 1000; await atenderRefrescos() }
+      if (Date.now() >= proxRefresco) { proxRefresco = Date.now() + REFRESCAR_SEG * 1000; paso = 'botón Actualizar'; await atenderRefrescos() }
       if (Date.now() >= proxSync) {
         if (await pausado()) break
         proxSync = Date.now() + intervalo * 1000
         const desde = restar(marca, TRASLAPE_SEG)
         const t0 = Date.now()
-        const cambios = await cshp.cambiosLog(desde)
-        const nuevas = await cshp.nuevasLlamadas(desde)
+        paso = 'buscar cambios (log)'; const cambios = await cshp.cambiosLog(desde)
+        paso = 'buscar llamadas nuevas'; const nuevas = await cshp.nuevasLlamadas(desde)
         const ms = Date.now() - t0
         // FRENO: si CSHP responde lento, el robot se aleja (duplica el intervalo); si se normaliza, vuelve poco a poco
         if (ms > LIMITE_MS) {
@@ -315,14 +315,14 @@ async function sincronizar() {
         local.intervalo = intervalo
         const docs = [...cambios.map((x) => x.Num_Documento), ...nuevas.map((x) => x.Num_Documento)]
         if (docs.length) {
-          const n = await porDocumentos(docs)
+          paso = 'traer llamadas'; const n = await porDocumentos(docs)
           total += n.llamadas
           const maxF = cambios.reduce((m, x) => (x.Fecha > m ? x.Fecha : m), marca)
           if (maxF > marca) marca = maxF
         }
         // barrido de abiertas y catálogos (cambios de cabecera que no dejan log)
         if (lentos === 0 && (!local.barrido || Date.now() - local.barrido > BARRIDO_MIN * 60000)) {
-          const ab = await cshp.abiertasDesde(restar(ahoraGT(), BARRIDO_DIAS * 86400))
+          paso = 'repaso de abiertas'; const ab = await cshp.abiertasDesde(restar(ahoraGT(), BARRIDO_DIAS * 86400))
           // solo sube las que de verdad cambiaron (no despierta Realtime ni escribe miles de filas iguales)
           const CAMPOS = ['cod_cliente', 'doc_sap', 'cod_status', 'cod_centro', 'ubic_tecnico', 'guia_recep', 'guia_envio', 'fecha_cierre', 'cod_razon_cierre', 'resolucion', 'sku']
           const igual = (a, b) => (a == null || a === '' ? null : String(a)) === (b == null || b === '' ? null : String(b))
@@ -348,9 +348,18 @@ async function sincronizar() {
         errores = 0
       }
     } catch (e) {
-      errores++
       const msg = String(e?.message || e).split('\n')[0]
-      log(`ERROR (${errores}): ${msg}`)
+      // Sin red de HPC (VPN apagada, fuera de la oficina): no es falla de CSHP. Se avisa una vez y espera la siguiente corrida.
+      if (/No existe el servidor|not found or not accessible|Named Pipes Provider|Login timeout|ConnectionOpen/i.test(msg)) {
+        log('SIN RED HPC: no se llega a SRVHPCDB01 (¿VPN desconectada o fuera de la red?). Reintenta en la siguiente corrida.')
+        await estadoSync({ error: 'Sin red HPC / VPN: no se llega a SRVHPCDB01' })
+        await registrarCiclo({ ms: null, llamadas: 0, intervalo_seg: null, error: 'Sin red HPC / VPN' })
+        mon.revisar(null, 'Sin conexión a CSHP (VPN / red HPC)')
+        sinRed = true
+        break
+      }
+      errores++
+      log(`ERROR (${errores}) en ${paso || '?'}: ${msg}`)
       await estadoSync({ error: msg.slice(0, 300) })
       await registrarCiclo({ ms: null, llamadas: 0, intervalo_seg: null, error: msg.slice(0, 200) })
       if (errores >= 3) { mon.error(`CSHP/Supabase: ${msg}`); log('--- ERROR: 3 fallas seguidas, el Espejo se detiene hasta la siguiente corrida'); break }
@@ -358,6 +367,7 @@ async function sincronizar() {
     }
     await dormir(500)
   }
+  if (sinRed) { log('--- Sin red HPC: corrida omitida'); return }
   const det = `${total} llamadas actualizadas en ${DURACION_MIN} min`
   log(`--- ${errores ? `ERROR al cerrar: ${det}` : det}`)
   if (!errores) mon.fin(det)
