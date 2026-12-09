@@ -164,6 +164,11 @@ async function confirmarEnEspejo(numero, t) {
 
 // ─── CSHP ────────────────────────────────────────────────────────────────────
 // Espera a que terminen los postbacks (UpdatePanel de ASP.NET), igual que shared/cshp-llamada.mjs
+// Cronómetro por paso (se imprime junto al ⏱ de cada solicitud) para saber dónde se va el tiempo
+let _crono = []
+const crono = { inicio() { _crono = [['inicio', Date.now()]] }, marca(n) { _crono.push([n, Date.now()]) },
+  texto() { return _crono.slice(1).map(([n, t], i) => `${n} ${Math.round((t - _crono[i][1]) / 100) / 10}`).join(' · ') } }
+
 async function esperar(page, ms = 200) {
   await page.waitForLoadState('domcontentloaded').catch(() => {})
   await page.waitForLoadState('networkidle', { timeout: 500 }).catch(() => {})
@@ -204,6 +209,7 @@ async function irALlamadas(page) {
  *  Nueva → Centro → Cliente SAP → cliente → SKU → cantidad → tipología 102 → comentario → Llamada Logística (al final) → Aceptar.
  *  Devuelve { numero } o lanza Error con .despuesDeAceptar = true si falló tras guardar. */
 async function crearLlamada(page, t) {
+  crono.marca('previa')
   await irALlamadas(page)
   await page.locator('#FrmLLamadasServ_CmdNueva').click()
   await esperar(page)
@@ -219,6 +225,7 @@ async function crearLlamada(page, t) {
     numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   }
   if (numeroAntes) throw new Error(`El formulario nuevo ya trae el Número "${numeroAntes}" — no se guarda nada`)
+  crono.marca('nueva')
 
   // 1. Centro primero
   await page.locator('#FrmLLamadasServ_CmbCentro').selectOption(CENTRO); await esperar(page)
@@ -247,6 +254,7 @@ async function crearLlamada(page, t) {
   if (quedo !== cant) throw new Error(`Cantidad incorrecta: esperado ${cant}, quedó ${quedo}`)
 
   // 6. Tipología 102 = Garantía Herr Manual
+  crono.marca('cliente+sku+cant')
   await page.locator('#FrmLLamadasServ_CmbTipologia').selectOption('102'); await esperar(page)
 
   // 7. Comentario (estado en que ingresa la máquina)
@@ -268,6 +276,7 @@ async function crearLlamada(page, t) {
   const cantForm = await page.locator('#FrmLLamadasServ_TxtCantidad').inputValue()
   if (cantForm !== cant) throw new Error(`Cantidad en el formulario ${cantForm}, ticket ${cant}`)
 
+  crono.marca('resto')
   // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar sin confirmar en el espejo)
   await esperar(page, 500)
   const aceptoEn = Date.now()
@@ -298,6 +307,7 @@ async function crearLlamada(page, t) {
   // que no existe ninguna llamada nueva de este cliente y SKU (así nunca se duplica).
   // (#17384, 9-dic: CSHP sí guardó pero tardó más de 10 s en mostrar el botón → se espera hasta 25 s)
   const guardada = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 25_000 }).then(() => true, () => false)
+  crono.marca('aceptar')
   if (guardada) return { numero }
   console.log(`   ⚠ CSHP no muestra Cambiar Status (en pantalla ${numero}). Confirmando en el espejo si se creó…`)
   const existe = await llamadaNuevaEnEspejo(t, aceptoEn)
@@ -388,6 +398,7 @@ async function llamadaNuevaEnEspejo(t, desdeMs) {
 /** Igual que la grabación: sobre la MISMA pantalla, justo después de Aceptar.
  *  Cambiar Status → 110 (TLS - NC Autorizada) → Observaciones "Solicitud #N" → Aceptar */
 async function cambiarANC(page, t) {
+  const fin110 = () => crono.marca('110')
   // Mismo método que Digitadores (probado en producción). Dos detalles que hacían fallar el 110:
   //  1) Después de escribir Observaciones hay que SALIR del cuadro (Tab) y esperar: CSHP hace un
   //     postback por el cambio de texto y ese postback "se come" el clic de Aceptar.
@@ -433,6 +444,7 @@ async function cambiarANC(page, t) {
     const registrado = antes >= 0 && despues > antes
     if (registrado || (cerro && antes < 0)) {
       if (!cerro) { await page.locator('[id*="CancelarCambio"], [id*="CmdCancelarC"]').first().click({ timeout: 3_000 }).catch(() => {}); await esperar(page) }
+      fin110()
       return
     }
     if (cerro) throw new Error(`la ventana de status cerró pero el log no muestra "${op.t}" nuevo`)
@@ -585,13 +597,14 @@ async function main() {
       if (!sigue?.length) { console.log(`\n⏭ ${tag}: ya no está pendiente (lo cambiaron en la app); se salta`); continue }
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)
-      const t0 = Date.now()
+      const t0 = Date.now(); crono.inicio()
       if (++enSesion > 25) await nuevaSesion().catch(() => {})
 
       try {
         const res = await procesar(t, tag)
         if (res === 'ok') { ok++; mon.ok(null, `garantia_ndc · ${tag} · NC autorizada`) }
-        console.log(`   ⏱ ${Math.round((Date.now() - t0) / 1000)} s`)
+        crono.marca('guardar')
+        console.log(`   ⏱ ${Math.round((Date.now() - t0) / 1000)} s  (${crono.texto()})`)
         seguidos = 0
       } catch (e) {
         seguidos++
