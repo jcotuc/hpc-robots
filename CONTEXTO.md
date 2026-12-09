@@ -149,6 +149,7 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Los `.env` se copian a mano (no van en git). Kardex, Solicitud y Despacho van juntos (comparten la pausa de Kardex).
 - PC de **bodega** (dedicada): grupo `bodega` en `instalar-pc.ps1` = kardex, solicitud-repuestos, despacho-repuestos, auditor-repuestos. Robot nuevo de bodega → agregarlo a `$GRUPOS`.
 - Monitor en vivo de bodega: `monitor-bodega.cmd` (raíz) → `shared/ver-bodega.mjs`: estado de Solicitud/Despacho/Auditor + pausa de Kardex + lo que hacen, leyendo los logs de esa PC.
+- Monitor en vivo de garantías: `monitor-garantias.cmd` (raíz) → `shared/ver-garantias.mjs`: estado de la tarea (trabajando / al día / sin correr / ⏸ pausa con motivo), NC de hoy, cola y Revisar en la app (kkzo, solo lectura) y lo que hizo, leyendo `garantias\logs` de esa PC.
 
 ## Cotizador (`cotizador\`, 2-dic-2026)
 - Fuente: `Insumo Cotizador.xlsx` que genera Team BI con su query (usuario `reportesbi`, hoy 1×día 6:30; BI puede subir la frecuencia). Joshua NO tiene acceso a esa base.

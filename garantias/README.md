@@ -21,6 +21,7 @@ notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 | Producción, solo algunas solicitudes | `.\correr.cmd 16845,13456,13457` |
 | Ver qué tomaría, sin tocar CSHP | `npm.cmd run listar` |
 | QA (navegador visible) | `npm.cmd run qa` |
+| Monitor en vivo (ventana) | doble clic en `monitor-garantias.cmd` (raíz del repo) |
 | Programar (L–S, c/10 min, 7:00–19:00) | `.\programar-tarea.cmd` · quitar: `.\quitar-tarea.cmd` |
 
 **Tarea programada** (`correr-oculto.vbs` → `correr-programado.cmd`, navegador oculto, máx. `MAX_GARANTIAS`=20 por corrida).
