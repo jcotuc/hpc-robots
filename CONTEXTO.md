@@ -8,7 +8,8 @@ Comandos PowerShell con rutas completas (`C:\Users\jcotuc\source\repos\...`), si
 ## PCs de Joshua
 | PC | Usuario Windows | Repo | Uso |
 |---|---|---|---|
-| Principal (HPCLPJCOTUC) | `jcotuc` | `C:\Users\jcotuc\source\repos\hpc-robots` | Corre en PROD: citas, digitadores, correos, jefe, truper |
+| Principal (HPCLPJCOTUC) | `jcotuc` | `C:\Users\jcotuc\source\repos\hpc-robots` | Desarrollo. Desde dic-2026 **no corre robots** (se movieron a PCs dedicadas) |
+| PC de bodega (dedicada) | — | `...\source\repos\hpc-robots` | PROD: kardex, solicitud-repuestos, despacho-repuestos, auditor-repuestos (grupo `bodega` de `instalar-pc.ps1`) |
 | Secundaria | `joshu` | `C:\Users\joshu\source\repos\hpc-robots` | Revisar código; robots solo en QA / `--solo-listar` |
 Usar la ruta de la PC donde se esté trabajando. Mantener sincronizado con `git pull` / `git push`.
 
@@ -33,6 +34,11 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `mimo\` | MiMo (quitado del dungeon) | — | — | kkzo |
 | `shared\` | Código común (`monitor.mjs`) | — | — | — |
 | `monitor\` | Dungeon (dashboard) + SQL del monitor | Vercel | — | kkzo |
+| `kardex\` | KardexWmsSap → `rep_kardex_*` (Nodus CS/KB) + inventario de los 14 centros (`inv_*`); pausa a los robots de su PC | PC de bodega | HPC Kardex, L–S 6:30, 12:30, 17:30 | ConsumosCS |
+| `solicitud-repuestos\` | App /repuestos → CSHP: técnico + repuestos en la llamada, lee número SAP | PC de bodega | HPC Solicitud Repuestos, c/1 min, 6–22 | ConsumosCS |
+| `despacho-repuestos\` | Líneas pickeadas → HH.aspx (SAP + ubicación + cantidad) | PC de bodega | HPC Despacho Repuestos, c/1 min, 6–22 | ConsumosCS |
+| `auditor-repuestos\` | App vs CSHP (solo lectura), trabas y resumen 18:00 por correo | PC de bodega | HPC Auditor Repuestos, c/1 min, 6–22 | ConsumosCS |
+> Columna "PC": desde dic-2026 los robots salieron de HPCLPJCOTUC. Para los que no son de bodega puede estar desactualizada: confirmar con `/salud` en Telegram.
 **Nunca correr el mismo robot en PROD en dos PCs** (duplica trabajo en CSHP). En otra PC usar solo QA / `--solo-listar`.
 
 ## Flujo de cada robot (detalle en el README.md de cada carpeta)

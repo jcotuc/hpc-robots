@@ -30,6 +30,14 @@ programar-tarea.cmd / quitar-tarea.cmd           tarea "HPC Kardex" L-S 6:30, 12
 ```
 La sesión de Windows debe estar **desbloqueada** a esas horas. Logs: `logs\` · Excel y diferencias: `salidas\`.
 
+## Inventario de los 14 centros (`inv_*`, sql\03 y sql\04)
+Misma corrida, aparte de `rep_existencias` (que sigue siendo solo Nodus para la app de técnicos):
+- `inv_bodegas`: catálogo de bodegas WMS. El robot registra cada código que ve (`inv_registrar_bodegas`); solo las `activa = true` se cargan.
+  Activas: B801 Nodus + las 13 de centros (B018…B044). Fuera: Zona 5, Reu, Tienda, CDG, Importaciones CS y bodegas de técnicos.
+- `inv_existencias`: foto por bodega + SKU + ubicación. `inv_kardex_aplicar(carga)` reemplaza la foto de cada bodega activa
+  (si una bodega trae < `kardex_min_pct` % de sus filas anteriores, se omite). Vista: `inv_existencias_v`.
+- No depende de `kardex_modo`: se aplica en cada corrida real (no con `--archivo` ni `--corroborar`).
+
 ## Config (Supabase ConsumosCS > SQL Editor)
 ```sql
 update rep_config set valor = '"aplicar"' where clave = 'kardex_modo';     -- pasar a corregir

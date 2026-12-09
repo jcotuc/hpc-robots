@@ -10,7 +10,7 @@ import { RAIZ, versionRepo } from '../shared/version.mjs'
 
 export { versionRepo }
 // robots que NO usan shared/monitor.mjs (no mandan versión): no se marcan como atrasados por eso
-export const SIN_VERSION = ['kardex', 'garantias']
+export const SIN_VERSION = ['garantias']
 
 const git = (args, t = 15000) => execFileSync('git', args, { cwd: RAIZ, windowsHide: true, timeout: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).trim()

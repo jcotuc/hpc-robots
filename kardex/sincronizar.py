@@ -104,6 +104,25 @@ class Supa:
         return self._req("POST", f"rpc/{fn}", args or {}, timeout=300)
 
 
+def version_repo():
+    """Commit de git de esta PC (igual que shared/version.mjs): lee .git directo, sin abrir git."""
+    try:
+        git = RAIZ.parent / ".git"
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref:"):
+            return head[:7]
+        ref = head[4:].strip()
+        suelto = git / ref
+        if suelto.exists():
+            return suelto.read_text(encoding="utf-8").strip()[:7]
+        for l in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+            if l.endswith(" " + ref):
+                return l[:7]
+    except Exception:
+        pass
+    return None
+
+
 # ---------- Monitor (dungeon, Supabase kkzo) — mismo protocolo que shared/monitor.mjs ----------
 class Monitor:
     def __init__(self, robot, intervalo_seg, activo=True):
@@ -117,6 +136,7 @@ class Monitor:
         self.on = bool(activo and url and key and os.environ.get("MONITOR_APAGADO") != "1")
         self.sb = Supa(url, key)
         self.avisado = False
+        self.version = version_repo()  # el Jefe avisa si esta PC quedó con código viejo
 
     def _enviar(self, tipo, body):
         if not self.on:
@@ -136,6 +156,8 @@ class Monitor:
     def estado(self, est, detalle=None, error=None):
         body = {"robot": self.robot, "pc": self.pc, "estado": est, "detalle": (detalle or "")[:500] or None,
                 "llamada": None, "intervalo_seg": self.intervalo, "centro": self.centro}
+        if self.version:
+            body["version"] = self.version
         if error is not None:
             body["ultimo_error"] = str(error)[:500]
         self._enviar("estado", body)
