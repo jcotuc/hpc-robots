@@ -137,6 +137,10 @@ async function main() {
       console.table(data)
       return
     }
+    // Recordatorios programados (una vez al día; la función decide la hora y evita duplicados)
+    const vencidos = await sb.rpc('shield_encolar_vencidos')
+    if (vencidos.error && !/does not exist|Could not find/i.test(vencidos.error.message)) log(`aviso: shield_encolar_vencidos: ${vencidos.error.message}`)
+    else if (vencidos.data > 0) resumen(`INFO recordatorio Cs Shield: ${vencidos.data} correo(s) de tickets vencidos en cola`)
     const { data: filas, error } = await sb.rpc('correos_tomar', { p_max: MAX })
     if (error) throw new Error(`correos_tomar: ${error.message}`)
     if (!filas.length) { mon.fin('Sin pendientes'); return resumen('--- corrida sin correos') }
@@ -160,6 +164,13 @@ async function main() {
           resumen(`ERROR OUTLOOK NO DISPONIBLE: ${corto(e)} · ${pendientes.length} correo(s) esperan la siguiente corrida`)
           mon.error(`Outlook no disponible: ${corto(e)}`)
           break
+        }
+        // Falta la plantilla en ESTA PC (código desactualizado): no gasta intentos, espera al git pull
+        if (/Sin plantilla para tipo/.test(String(e?.message || e))) {
+          await sb.from('correos_cola').update({ estado: 'pendiente', ultimo_error: corto(e) }).eq('id', f.id)
+          resumen(`REINTENTAR ${f.tipo} ${ref} (sin gastar intento): ${corto(e)} · hacer git pull en esta PC`)
+          mon.revisar(ref, `${f.tipo} · falta plantilla: hacer git pull`)
+          continue
         }
         const intentos = f.intentos + 1
         const final = intentos >= MAX_INTENTOS

@@ -121,6 +121,57 @@ PLANTILLAS.garantia_resuelto = (d) => {
   }
 }
 
+/* ---------- Cs Shield (tickets de riesgo de Zigo Shield) ---------- */
+const nombreCentro = (c) => String(c ?? '').replace(/^centro de servicio\s*/i, '') || c
+const datosShield = (d) => filas([
+  ['Folio', d.folio], ['Centro', d.centro], ['Región', d.region], ['Ubicación', d.ubicacion],
+  ['Riesgo', d.riesgo], ['Tipo', d.tipo], ['Responsable', d.responsable], ['Registrado', d.fecha && fecha(d.fecha)],
+])
+const criticidad = (d) => !d.criticidad ? '' : ` ${etiqueta(String(d.criticidad).toUpperCase(), /^#[0-9a-f]{3,8}$/i.test(d.criticidad_color || '') ? d.criticidad_color : '#6b7280')}`
+const descripcion = (d) => !d.descripcion ? '' : `<p style="margin:16px 0 0;padding:10px 12px;background:#f9fafb;border-left:3px solid #e5e7eb;white-space:pre-wrap">${esc(d.descripcion)}</p>`
+const shield = (titulo, etiq, color, intro) => (d) => ({
+  asunto: `Cs Shield ${d.folio ?? ''} ${titulo.toLowerCase()} — ${d.centro ?? ''}`.replace(/\s+/g, ' ').trim(),
+  html: marco(`Ticket ${titulo.toLowerCase()}`, `
+    <p style="margin:0 0 14px">${etiqueta(etiq, color)}${criticidad(d)}</p>
+    <p style="margin:0 0 16px">${intro(d)}</p>
+    <table role="presentation" cellpadding="0" cellspacing="0">${datosShield(d)}</table>
+    ${descripcion(d)}
+    ${boton('Ver en Cs Shield', d.url || (APP_URL && `${APP_URL}${d.ruta || '/shield'}`))}`),
+})
+PLANTILLAS.shield_nuevo = shield('nuevo', 'NUEVO', '#c8102e',
+  (d) => `Entró un nuevo ticket de riesgo en <b>${esc(d.centro || 'un centro')}</b>.`)
+PLANTILLAS.shield_reasignado = shield('reasignado', 'REASIGNADO', '#2563eb',
+  (d) => `El ticket se reasignó${d.anterior ? ` de <b>${esc(d.anterior)}</b>` : ''} a <b>${esc(d.responsable)}</b>.`)
+PLANTILLAS.shield_en_proceso = (d) => {
+  const base = shield('en proceso', 'EN PROCESO', '#d97706',
+    (x) => `El ticket pasó a <b>En proceso</b>${x.por ? ` (${esc(x.por)})` : ''}.`)(d)
+  const extra = `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px">${filas([
+    ['Responsable del proceso', d.responsable_proceso && `${d.responsable_proceso}${d.responsable_tipo === 'EXTERNO' ? ' (externo)' : ''}`],
+    ['Avance', d.nota]])}</table>`
+  return { ...base, html: base.html.replace('<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="padding:6px 16px', extra + '<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="padding:6px 16px') }
+}
+
+PLANTILLAS.shield_vencidos = (d) => {
+  const t = Array.isArray(d.tickets) ? [...d.tickets].sort((a, b) => (b.dias ?? 0) - (a.dias ?? 0)) : []
+  const fila = (x) => `<tr>
+    <td style="padding:7px 8px;border-top:1px solid #e5e7eb;white-space:nowrap"><b>${esc(x.folio)}</b></td>
+    <td style="padding:7px 8px;border-top:1px solid #e5e7eb">${esc(nombreCentro(x.centro))}${x.ubicacion ? `<br><span style="color:#6b7280">${esc(x.ubicacion)}</span>` : ''}</td>
+    <td style="padding:7px 8px;border-top:1px solid #e5e7eb">${esc(x.riesgo)}${x.criticidad ? `<br><span style="color:${/^#[0-9a-f]{3,8}$/i.test(x.criticidad_color || '') ? x.criticidad_color : '#6b7280'};font-weight:600">${esc(x.criticidad)}</span>` : ''}</td>
+    <td style="padding:7px 8px;border-top:1px solid #e5e7eb">${esc(x.responsable || 'Sin asignar')}</td>
+    <td align="right" style="padding:7px 8px;border-top:1px solid #e5e7eb;font-weight:700;color:${(x.dias ?? 0) >= 15 ? '#b91c1c' : '#d97706'}">${esc(x.dias)}</td></tr>`
+  return {
+    asunto: `Cs Shield — ${d.total ?? t.length} ticket(s) pendientes con más de ${d.dias ?? 7} días — ${d.region ?? ''}`.trim(),
+    html: marco(`Tickets pendientes con más de ${d.dias ?? 7} días`, `
+      <p style="margin:0 0 14px">${etiqueta(`REGIÓN ${String(d.region ?? '').toUpperCase()}`, '#c8102e')} ${etiqueta(`${d.total ?? t.length} PENDIENTE(S)`, '#d97706')}</p>
+      <p style="margin:0 0 16px">Estos tickets siguen abiertos y nadie los ha pasado a <b>En proceso</b>.</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px">
+        <tr style="background:#f3f4f6"><th align="left" style="padding:8px">Folio</th><th align="left" style="padding:8px">Centro</th><th align="left" style="padding:8px">Riesgo</th><th align="left" style="padding:8px">Responsable</th><th align="right" style="padding:8px">Días</th></tr>
+        ${t.map(fila).join('')}
+      </table>
+      ${boton('Ver en Cs Shield', d.url || (APP_URL && `${APP_URL}${d.ruta || '/shield'}`))}`),
+  }
+}
+
 /* ---------- Alerta del propio sistema de correos (a quien esté en correos_config.alertas_a) ---------- */
 PLANTILLAS.sistema_alerta = (d) => ({
   asunto: `[ALERTA correos] ${d.origen ?? ''}: ${String(d.mensaje ?? '').slice(0, 80)}`,

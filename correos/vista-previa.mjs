@@ -20,7 +20,13 @@ Object.assign(ejemplos, {
   nc_pendiente: { ...nc }, nc_resuelto_rechazo: { ...nc, resultado: 'rechazado', autorizador: 'supervisor@hpc.com.gt', resuelto_en: new Date().toISOString(), motivo_rechazo: 'La foto no muestra la falla.' },
 })
 Object.assign(ejemplos, { autoconsumo_teleservicio: { numero: '3B7529D4', solicitante: 'Técnico Ejemplo', centro: 'HPCS012 Zona 12', tipologia: 'Taller', autorizador: 'autorizador@hpc.com.gt', resuelto_en: new Date().toISOString(), total: 'Q 185.00', items, url: '#' } })
-const TIPO = { autoconsumo_teleservicio: 'autoconsumo_teleservicio', garantia_resuelto_ok: 'garantia_resuelto', nc_pendiente: 'garantia_pendiente', nc_resuelto_rechazo: 'garantia_resuelto' }
+const sh = { folio: 'SHD-20261208-0042', centro: 'Centro de Servicio Cobán', region: 'Oriente', ubicacion: 'Taller', riesgo: 'Eléctrico', tipo: 'CONDICION', criticidad: 'Alta', criticidad_color: '#dc2626', responsable: 'Joshua Cotuc', fecha: new Date().toISOString(), descripcion: 'Extensión con cable pelado junto a la mesa de pruebas.', url: '#' }
+Object.assign(ejemplos, { shield_nuevo: { ...sh }, shield_reasignado: { ...sh, anterior: 'Joshua Cotuc', responsable: 'Jefe de Taller Cobán' }, shield_en_proceso: { ...sh, responsable_proceso: 'Electricista Ejemplo S.A.', responsable_tipo: 'EXTERNO', nota: 'Se programó el cambio del cableado para el jueves.', por: 'jcotuc@hpc.com.gt' } })
+Object.assign(ejemplos, { shield_vencidos: { region: 'Oriente', dias: 7, total: 3, tickets: [
+  { folio: 'SHD-20261120-0011', centro: 'Centro de Servicio Cobán', ubicacion: 'Bodega', riesgo: 'Ergonómico', criticidad: 'Media', criticidad_color: '#d97706', responsable: 'Joshua Cotuc', dias: 18 },
+  { folio: 'SHD-20261126-0031', centro: 'Centro de Servicio Petén', ubicacion: 'Taller', riesgo: 'Eléctrico', criticidad: 'Alta', criticidad_color: '#dc2626', responsable: 'Jefe de Taller Petén', dias: 12 },
+  { folio: 'SHD-20261130-0040', centro: 'Centro de Servicio Morales', riesgo: 'Orden y limpieza', criticidad: 'Baja', criticidad_color: '#16a34a', responsable: null, dias: 8 } ], url: '#' } })
+const TIPO = { shield_vencidos: 'shield_vencidos', shield_nuevo: 'shield_nuevo', shield_reasignado: 'shield_reasignado', shield_en_proceso: 'shield_en_proceso', autoconsumo_teleservicio: 'autoconsumo_teleservicio', garantia_resuelto_ok: 'garantia_resuelto', nc_pendiente: 'garantia_pendiente', nc_resuelto_rechazo: 'garantia_resuelto' }
 mkdirSync('vista-previa', { recursive: true })
 for (const [nombre, datos] of Object.entries(ejemplos)) {
   const tipo = TIPO[nombre] || (nombre.startsWith('garantia') ? nombre : nombre.startsWith('autoconsumo_solicitud') ? 'autoconsumo_solicitud' : 'autoconsumo_resuelto')
