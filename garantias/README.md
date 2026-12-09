@@ -17,10 +17,11 @@ notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 ## Correr
 | Qué | Cómo |
 |---|---|
-| Producción, todas las NDC pendientes | doble clic en `correr.cmd` |
+| Producción, todas las NDC pendientes (segundo plano) | doble clic en `correr.cmd` o `npm.cmd run prod` |
 | Producción, solo algunas solicitudes | `.\correr.cmd 16845,13456,13457` |
 | Ver qué tomaría, sin tocar CSHP | `npm.cmd run listar` |
 | QA (navegador visible) | `npm.cmd run qa` |
+| Ver el navegador en producción (diagnóstico) | `node --env-file=.env sync-garantias.mjs --prod --visible --solo 12345` |
 | Monitor en vivo (ventana) | doble clic en `monitor-garantias.cmd` (raíz del repo) |
 | Programar (L–S, c/10 min, 7:00–19:00) | `.\programar-tarea.cmd` · quitar: `.\quitar-tarea.cmd` |
 
