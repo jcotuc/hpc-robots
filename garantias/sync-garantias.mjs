@@ -153,9 +153,9 @@ async function confirmarEnEspejo(numero, t) {
 
 // ─── CSHP ────────────────────────────────────────────────────────────────────
 // Espera a que terminen los postbacks (UpdatePanel de ASP.NET), igual que shared/cshp-llamada.mjs
-async function esperar(page, ms = 300) {
+async function esperar(page, ms = 200) {
   await page.waitForLoadState('domcontentloaded').catch(() => {})
-  await page.waitForLoadState('networkidle', { timeout: 1_500 }).catch(() => {})
+  await page.waitForLoadState('networkidle', { timeout: 500 }).catch(() => {})
   await page.waitForFunction(() => {
     const prm = window.Sys?.WebForms?.PageRequestManager?.getInstance?.()
     return !prm || !prm.get_isInAsyncPostBack()
@@ -178,6 +178,7 @@ const leer = (page, sel) => page.locator(sel).first()
 // Entrar a Llamadas de Servicio por el MENÚ, como un usuario (grabación de Joshua, 5-dic-2026).
 // Si el menú no aparece, entra por la dirección directa.
 async function irALlamadas(page) {
+  if (await page.locator('#FrmLLamadasServ_CmdNueva').isVisible().catch(() => false)) return   // ya estamos ahí
   const menu = page.getByRole('link', { name: /Operaciones Taller/ }).first()
   const llamadas = page.getByRole('link', { name: /Llamadas de Servicio/ }).first()
   if (await menu.isVisible().catch(() => false)) {
@@ -197,8 +198,15 @@ async function crearLlamada(page, t) {
   await esperar(page)
   await page.waitForSelector('#FrmLLamadasServ_TxtCliente', { state: 'visible', timeout: 15_000 })
 
-  // Número antes de guardar: en una llamada nueva debe estar vacío
-  const numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
+  // Número antes de guardar: en una llamada nueva debe estar vacío.
+  // Si quedó el de la llamada anterior (atajo sin pasar por el menú), se entra por el menú y se repite Nueva.
+  let numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
+  if (numeroAntes) {
+    await page.goto(`${BASE}/LLamadasServ.aspx`, { waitUntil: 'domcontentloaded' }); await esperar(page)
+    await page.locator('#FrmLLamadasServ_CmdNueva').click(); await esperar(page)
+    await page.waitForSelector('#FrmLLamadasServ_TxtCliente', { state: 'visible', timeout: 15_000 })
+    numeroAntes = await leer(page, '#FrmLLamadasServ_TxtCodigo')
+  }
   if (numeroAntes) throw new Error(`El formulario nuevo ya trae el Número "${numeroAntes}" — no se guarda nada`)
 
   // 1. Centro primero
@@ -210,12 +218,12 @@ async function crearLlamada(page, t) {
   // 3. Cliente (al salir del campo CSHP busca al cliente)
   const cliente = page.locator('#FrmLLamadasServ_TxtCliente')
   await cliente.click(); await cliente.fill(String(t.codigo_cliente)); await cliente.press('Tab')
-  await esperar(page, 800)
+  await esperar(page, 400)
 
   // 4. SKU (al salir del campo CSHP valida el artículo; aquí sale el aviso "Permiso válido")
   const sku = page.locator('#FrmLLamadasServ_TxtSKU')
   await sku.click(); await sku.fill(String(t.sku_reportado)); await sku.press('Tab')
-  await esperar(page, 800)
+  await esperar(page, 400)
 
   // 5. Cantidad: el campo a veces conserva su "1" y queda "11" → verificar y reintentar
   const cant = String(t.cantidad_sku), txt = page.locator('#FrmLLamadasServ_TxtCantidad')
@@ -234,10 +242,10 @@ async function crearLlamada(page, t) {
   const com = page.locator('#FrmLLamadasServ_TxtComentario')
   await com.fill([t.descripcion_problema, t.descripcion_sku].filter(Boolean).join('\n'))
   await com.press('Tab').catch(() => {})   // salir del cuadro: si no, el postback del texto "se come" el Aceptar
-  await esperar(page, 1_000)
+  await esperar(page, 500)
 
   // 8. Llamada Logística AL FINAL (si va primero, su recarga deja el formulario sin guardar)
-  await page.getByRole('radio', { name: 'Llamada Logística' }).check(); await esperar(page, 800)
+  await page.getByRole('radio', { name: 'Llamada Logística' }).check(); await esperar(page, 400)
 
   // Revisión final antes de Aceptar: lo que quedó en el formulario es lo del ticket
   const centro = await page.locator('#FrmLLamadasServ_CmbCentro').inputValue()
@@ -250,10 +258,10 @@ async function crearLlamada(page, t) {
   if (cantForm !== cant) throw new Error(`Cantidad en el formulario ${cantForm}, ticket ${cant}`)
 
   // ── Guardar ── (desde aquí la llamada pudo haberse creado: no reintentar sin confirmar en el espejo)
-  await esperar(page, 1_000)
+  await esperar(page, 500)
   const aceptoEn = Date.now()
   await page.locator('#FrmLLamadasServ_CmdAceptar').click()   // igual que la grabación
-  await esperar(page, 1_500)
+  await esperar(page, 700)
 
   const falla = (msg) => Object.assign(new Error(msg), { despuesDeAceptar: true })
   try {
@@ -284,9 +292,9 @@ async function crearLlamada(page, t) {
   if (existe === null) throw Object.assign(fallaN(`CSHP no guardó la llamada y el espejo no pudo confirmar si existe`), { incierta: true, aceptoEn })
   if (existe) return { numero: existe, abrir: true }   // sí se creó: se abre y se completa el 110
   console.log('   ↻ El espejo confirma que no se creó: Aceptar otra vez (una sola vez)')
-  await esperar(page, 1_000)
+  await esperar(page, 500)
   await clic(page, '#FrmLLamadasServ_CmdAceptar')
-  await esperar(page, 1_500)
+  await esperar(page, 700)
   const ok2 = await page.locator('#FrmLLamadasServ_CmdCambiarStatus').waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)
   const numero2 = await leer(page, '#FrmLLamadasServ_TxtCodigo')
   if (!ok2) throw Object.assign(falla(`CSHP tampoco guardó al segundo Aceptar${numero2 ? ` (en pantalla ${numero2})` : ''}`), { numero: numero2 || numero, incierta: true, aceptoEn })
@@ -378,17 +386,24 @@ async function cambiarANC(page, t) {
   await obs.click()
   await obs.fill(texto)
   await obs.press('Tab').catch(() => {})       // salir del cuadro ANTES de Aceptar
-  await esperar(page, 1_000)
-  if ((await obs.inputValue().catch(() => texto)) !== texto) { await obs.fill(texto); await obs.press('Tab').catch(() => {}); await esperar(page, 1_000) }
+  await esperar(page, 500)
+  if ((await obs.inputValue().catch(() => texto)) !== texto) { await obs.fill(texto); await obs.press('Tab').catch(() => {}); await esperar(page, 500) }
 
   // Aceptar; solo se presiona otra vez si el log confirma que NO se registró (nunca duplica)
   for (let intento = 1; intento <= 2; intento++) {
     await clic(page, '#FrmLLamadasServ_CmdAceptarCambio')
     await esperar(page)
-    const cerro = await combo.waitFor({ state: 'hidden', timeout: 30_000 }).then(() => true).catch(() => false)
+    // Listo en cuanto el log tenga el renglón nuevo o la ventana se cierre (máx. 20 s)
+    let cerro = false, despues = antes
+    for (const limite = Date.now() + 20_000; Date.now() < limite;) {
+      cerro = !(await combo.isVisible().catch(() => false))
+      despues = await vecesEnLog(page, op.t)
+      if ((antes >= 0 && despues > antes) || cerro) break
+      await page.waitForTimeout(500)
+    }
+    if (cerro && !(antes >= 0 && despues > antes)) { await esperar(page); despues = await vecesEnLog(page, op.t) }
     const err = await leer(page, '#FrmLLamadasServ_LblError')
     if (err && /error|no se|inv[aá]lid|no permit|requer|obligat|debe/i.test(err)) throw new Error(`CSHP al cambiar status: ${err}`)
-    const despues = await vecesEnLog(page, op.t)
     const registrado = antes >= 0 && despues > antes
     if (registrado || (cerro && antes < 0)) {
       if (!cerro) { await page.locator('[id*="CancelarCambio"], [id*="CmdCancelarC"]').first().click({ timeout: 3_000 }).catch(() => {}); await esperar(page) }
@@ -532,11 +547,13 @@ async function main() {
       if (!sigue?.length) { console.log(`\n⏭ ${tag}: ya no está pendiente (lo cambiaron en la app); se salta`); continue }
       console.log(`\n⏳ ${tag}`)
       mon.trabajando(null, `NDC ${tag}`)
+      const t0 = Date.now()
       if (++enSesion > 25) await nuevaSesion().catch(() => {})
 
       try {
         const res = await procesar(t, tag)
         if (res === 'ok') { ok++; mon.ok(null, `garantia_ndc · ${tag} · NC autorizada`) }
+        console.log(`   ⏱ ${Math.round((Date.now() - t0) / 1000)} s`)
         seguidos = 0
       } catch (e) {
         seguidos++
