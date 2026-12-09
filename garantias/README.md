@@ -5,7 +5,7 @@ y la pasa a **TLS - NC Autorizada**, en el mismo orden que la grabación manual 
 menú Operaciones Taller → Llamadas de Servicio → Nueva → **Centro HPCS016** → Cliente SAP → cliente → SKU → cantidad →
 tipología **102** (Garantía Herr Manual) → comentario → **Llamada Logística al final** → Aceptar →
 Cambiar Status **110** con Observaciones `Solicitud #N`.
-Se corre **a mano** (no tiene tarea programada). PC: oscar.lopez (`C:\Users\oscar.lopez\source\repos\hpc-robots\garantias`).
+Se corre **a mano** (`correr.cmd`) o con la tarea programada **HPC Garantias** (`programar-tarea.cmd`, L–S c/10 min 7:00–19:00). **Solo en una PC.**
 
 ## Instalar (PowerShell, sin admin)
 ```powershell
@@ -21,6 +21,11 @@ notepad .env         # usuario CSHP, anon key de Supabase, token del monitor
 | Producción, solo algunas solicitudes | `.\correr.cmd 16845,13456,13457` |
 | Ver qué tomaría, sin tocar CSHP | `npm.cmd run listar` |
 | QA (navegador visible) | `npm.cmd run qa` |
+| Programar (L–S, c/10 min, 7:00–19:00) | `.\programar-tarea.cmd` · quitar: `.\quitar-tarea.cmd` |
+
+**Tarea programada** (`correr-oculto.vbs` → `correr-programado.cmd`, navegador oculto, máx. `MAX_GARANTIAS`=20 por corrida).
+Si una corrida se **detiene** (ticket a Revisar), se crea `.pausa-garantias` y la tarea **no vuelve a correr** hasta que
+alguien revise el dashboard y corra `correr.cmd` a mano (eso quita la pausa). Así un problema de CSHP no manda un ticket a Revisar cada 10 min.
 
 Log en `logs\AAAA-MM-DD.log`, capturas de error en `capturas\`.
 

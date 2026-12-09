@@ -6,6 +6,7 @@ logs/
 capturas/
 registro.json
 .sync.lock
+.pausa-garantias
 prueba.json
 # Grabaciones de Playwright codegen (pueden traer datos reales)
 grabaciones/

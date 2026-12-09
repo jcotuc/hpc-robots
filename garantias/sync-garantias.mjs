@@ -29,7 +29,7 @@ import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 import { crearMonitor } from '../shared/monitor.mjs'
 import { loginCSHP } from '../shared/cshp-llamada.mjs'
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync } from 'node:fs'
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, unlinkSync, statSync, writeFileSync, existsSync } from 'node:fs'
 
 // ─── Configuración ───────────────────────────────────────────────────────────
 const arg = (nombre) => { const i = process.argv.indexOf(nombre); return i > -1 ? process.argv[i + 1] : undefined }
@@ -45,7 +45,8 @@ const SUPA_KEY = env('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ANON_KEY', 'NEXT_PUB
 const CENTRO = (process.env.CSHP_CENTRO || 'HPCS016').trim()          // único centro permitido (Z6)
 const VISIBLE = process.argv.includes('--visible') || /^false$/i.test(process.env.SYNC_HEADLESS || '')
 const SOLO_LISTAR = process.argv.includes('--solo-listar')
-const MAX = Number(process.env.MAX_GARANTIAS || 50)
+const PROGRAMADO = process.argv.includes('--programado')   // lo corre la tarea "HPC Garantias" (oculto)
+const MAX = Number(process.env.MAX_GARANTIAS || (PROGRAMADO ? 20 : 50))
 const SOLO = String(arg('--solo') || process.env.SOLO_GARANTIAS || process.env.SYNC_ONLY || '')
   .split(/[,\s]+/).map((x) => x.trim()).filter(Boolean).map(Number)
 const ES_PROD = !/tallerqa/i.test(BASE)
@@ -59,7 +60,7 @@ const supabase = createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: fals
 const ESPEJO_KEY = env('CONSUMOSCS_KEY', 'CONSUMOSCS_SERVICE_KEY')
 const espejo = ESPEJO_KEY ? createClient(env('CONSUMOSCS_URL') || 'https://buzvogvkfdrlhboyndzy.supabase.co', ESPEJO_KEY, { auth: { persistSession: false } }) : null
 const ESPEJO_ESPERA_SEG = Number(process.env.ESPEJO_ESPERA_SEG || 60)
-const mon = crearMonitor('garantias', { intervaloSeg: 1800, activo: ES_PROD })   // manual: sin horario fijo
+const mon = crearMonitor('garantias', { intervaloSeg: PROGRAMADO ? Number(process.env.INTERVALO_MIN || 10) * 60 : 1800, activo: ES_PROD })
 mkdirSync('capturas', { recursive: true })
 const ahora = () => new Date().toISOString()
 
@@ -78,6 +79,24 @@ function tomarCandado() {
   }
 }
 const soltarCandado = () => { try { unlinkSync(CANDADO) } catch {} }
+
+// ─── Pausa: si una corrida se detuvo, la tarea programada NO vuelve a correr hasta que un humano revise ───
+// (evita que un problema de CSHP mande un ticket a "Revisar" cada 10 minutos).
+// Se quita corriendo correr.cmd a mano (alguien ya revisó) o borrando garantias\.pausa-garantias
+const PAUSA = '.pausa-garantias'
+function pausar(motivo) { try { writeFileSync(PAUSA, `${ahora()} ${motivo}\n`) } catch {} }
+function revisarPausa() {
+  if (!existsSync(PAUSA)) return true
+  const motivo = readFileSync(PAUSA, 'utf8').trim()
+  if (PROGRAMADO) {
+    console.log(`⏸ Robot en pausa desde la última corrida detenida: ${motivo}`)
+    console.log('   Revisa los tickets en "Revisar" del dashboard y luego corre correr.cmd a mano (eso quita la pausa).')
+    return false
+  }
+  console.log(`▶ Se quita la pausa (corrida manual). Motivo que tenía: ${motivo}`)
+  try { unlinkSync(PAUSA) } catch {}
+  return true
+}
 
 // ─── Supabase ────────────────────────────────────────────────────────────────
 async function actualizar(id, campos) {
@@ -427,11 +446,14 @@ async function main() {
     console.error(`\n⛔ CORRIDA DETENIDA — ${detener}`)
     console.error('   Los tickets que faltaban siguen en pending y no se tocaron. Revisar antes de volver a correr.')
     mon.revisar(null, `garantia_ndc · corrida detenida: ${detener}`)
+    pausar(detener)
+    console.error('   ⏸ La tarea programada queda en pausa hasta que alguien corra correr.cmd a mano.')
   }
   console.log(`\n🏁 Listo: ${ok} NC autorizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
   mon.fin(`${ok} NDC sincronizada(s)${revisar ? ` · ${revisar} a revisar` : ''}`)
 }
 
+if (!revisarPausa()) { await mon.flush().catch(() => {}); process.exit(0) }
 if (!tomarCandado()) process.exit(0)
 try { await main() }
 catch (e) { console.error('❌', e?.message || e); mon.error(e); process.exitCode = 1 }
