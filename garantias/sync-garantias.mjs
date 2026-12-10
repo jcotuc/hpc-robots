@@ -180,16 +180,20 @@ async function esperar(page, ms = 200) {
 }
 
 async function clic(page, selector) {
-  try { await page.locator(selector).click({ timeout: 5_000 }) }
+  try { await page.locator(selector).click({ timeout: 2_000 }) }
   catch { await page.evaluate((sel) => document.querySelector(sel)?.click(), selector) }
 }
 // Renglones del log de la llamada (mismo selector que Digitadores)
 const filasLog = (page) => page.locator('tr').filter({ hasNot: page.locator('tr') }).filter({ hasText: 'Cambio Status' })
 const vecesEnLog = (page, statusTexto) => filasLog(page).filter({ hasText: statusTexto }).count().catch(() => -1)
 
-const leer = (page, sel) => page.locator(sel).first()
-  .evaluate((e) => (('value' in e && e.tagName !== 'SPAN') ? e.value : e.textContent) ?? '')
-  .then((v) => String(v).trim()).catch(() => '')
+// Lee al instante (sin esperar a que el campo exista). Antes usaba locator.evaluate, que espera hasta 30 s
+// si el elemento no está: el aviso LblError solo existe cuando hay mensaje → 2 × 30 s perdidos por solicitud.
+const leer = (page, sel) => page.evaluate((s) => {
+  const e = document.querySelector(s)
+  if (!e) return ''
+  return String((('value' in e && e.tagName !== 'SPAN') ? e.value : e.textContent) ?? '').trim()
+}, sel).catch(() => '')
 
 // Entrar a Llamadas de Servicio por el MENÚ, como un usuario (grabación de Joshua, 5-dic-2026).
 // Si el menú no aparece, entra por la dirección directa.
@@ -292,7 +296,7 @@ async function crearLlamada(page, t) {
       return el && ((el.value ?? el.textContent) || '').trim().length > 0
     }, null, { timeout: 15_000 })
   } catch {
-    const err = await page.locator('#FrmLLamadasServ_LblError').innerText().catch(() => '')
+    const err = await leer(page, '#FrmLLamadasServ_LblError')
     if (/duplicat|ya existe|already/i.test(err)) throw Object.assign(new Error(`CSHP: ${err}`), { duplicado: true })
     throw falla(`No apareció el Número después de guardar${err ? ` — ${err}` : ''}`)
   }
@@ -561,9 +565,10 @@ async function main() {
     // Antes de crear: ¿ya existe en CSHP una llamada de este ticket (corrida cortada a la mitad)?
     // Si el espejo tiene una del mismo cliente+SKU en HPCS016 desde que se subió el ticket y ninguna otra
     // solicitud la tiene, se completa esa en vez de crear otra (nunca se duplica).
-    const previa = await llamadaPreviaEnEspejo(t)
+    // Regresó a la cola desde el panel con su llamada: se usa esa (nunca se crea otra)
+    const previa = t.external_id || await llamadaPreviaEnEspejo(t)
     if (previa) {
-      console.log(`   ♻ Ya existe ${previa} en CSHP para este ticket (corrida anterior incompleta) → completar el 110`)
+      console.log(`   ♻ Ya existe ${previa} en CSHP para este ticket → solo falta el 110`)
       await completarNC(t, previa, false)
       console.log(`   ✅ CSHP registró TLS - NC Autorizada (Solicitud #${t.correlativo})`)
       await guardarCreada(t, previa, tag)
