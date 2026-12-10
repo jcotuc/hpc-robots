@@ -270,8 +270,10 @@ async function crearLlamada(page, t) {
   const centro = await page.locator('#FrmLLamadasServ_CmbCentro').inputValue()
   if (centro !== CENTRO) throw new Error(`Centro incorrecto antes de Aceptar: esperado ${CENTRO}, quedó ${centro}`)
   const cliForm = (await leer(page, '#FrmLLamadasServ_TxtCliente')).toUpperCase()
+  if (!cliForm) throw Object.assign(new Error(`CSHP no reconoce el cliente ${t.codigo_cliente} (borró el campo)`), { datos: true })
   if (cliForm !== String(t.codigo_cliente).toUpperCase()) throw new Error(`Cliente en el formulario ${cliForm}, ticket ${t.codigo_cliente}`)
   const skuForm = await leer(page, '#FrmLLamadasServ_TxtSKU')
+  if (!skuForm) throw Object.assign(new Error(`CSHP no reconoce el SKU ${t.sku_reportado} (borró el campo)`), { datos: true })
   if (skuForm !== String(t.sku_reportado)) throw new Error(`SKU en el formulario ${skuForm}, ticket ${t.sku_reportado}`)
   const cantForm = await page.locator('#FrmLLamadasServ_TxtCantidad').inputValue()
   if (cantForm !== cant) throw new Error(`Cantidad en el formulario ${cantForm}, ticket ${cant}`)
@@ -322,6 +324,21 @@ async function crearLlamada(page, t) {
   if (!ok2) throw Object.assign(falla(`CSHP tampoco guardó al segundo Aceptar${numero2 ? ` (en pantalla ${numero2})` : ''}`), { numero: numero2 || numero, incierta: true, aceptoEn })
   if (!/^LL[A-Z]?\d+-\d+$/i.test(numero2)) throw Object.assign(falla(`Número con formato raro: "${numero2}"`), { numero: numero2 })
   return { numero: numero2 }
+}
+
+/** Cliente y SKU contra SAP (ConsumosCS: clientedescuento y cotizador) ANTES de abrir CSHP.
+ *  → texto del problema, o null si están bien / no se puede consultar (entonces decide CSHP) */
+async function datosInvalidos(t) {
+  if (!espejo) return null
+  const cli = String(t.codigo_cliente ?? '').trim().toUpperCase(), sku = String(t.sku_reportado ?? '').trim()
+  const [c, k] = await Promise.all([
+    espejo.from('clientedescuento').select('cod_cliente').eq('cod_cliente', cli).limit(1),
+    espejo.from('cotizador').select('sku').eq('sku', sku).limit(1),
+  ])
+  const malos = []
+  if (!c.error && !c.data?.length) malos.push(`el cliente ${cli} no existe en SAP`)
+  if (!k.error && !k.data?.length) malos.push(`el SKU ${sku} no existe en el catálogo`)
+  return malos.length ? `Datos incorrectos: ${malos.join(' y ')}. Corregir en la solicitud (o marcarla como Info incompleta).` : null
 }
 
 /** Llamada ya creada para este ticket en una corrida anterior que se cortó (ver procesar). → número o null */
@@ -539,6 +556,8 @@ async function main() {
   }
 
   async function procesar(t, tag) {
+    const malo = await datosInvalidos(t)
+    if (malo) throw Object.assign(new Error(malo), { datos: true })
     // Antes de crear: ¿ya existe en CSHP una llamada de este ticket (corrida cortada a la mitad)?
     // Si el espejo tiene una del mismo cliente+SKU en HPCS016 desde que se subió el ticket y ninguna otra
     // solicitud la tiene, se completa esa en vez de crear otra (nunca se duplica).
@@ -607,6 +626,13 @@ async function main() {
         console.log(`   ⏱ ${Math.round((Date.now() - t0) / 1000)} s  (${crono.texto()})`)
         seguidos = 0
       } catch (e) {
+        if (e.datos) {
+          await actualizar(t.id, { sync_status: 'needs_review', sync_error: e.message })
+          console.error(`📝 ${tag}: ${e.message} → Revisar (no se tocó CSHP)`)
+          revisar++; mon.revisar(null, `garantia_ndc · ${tag} · ${e.message}`)
+          if (e.message.startsWith('CSHP no reconoce')) await nuevaSesion().catch(() => {})   // el formulario quedó a medias
+          continue
+        }
         seguidos++
         await page?.screenshot({ path: `capturas/error-${t.correlativo}.png` }).catch(() => {})
         revisar++

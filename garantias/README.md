@@ -32,6 +32,12 @@ alguien revise el dashboard y corra `correr.cmd` a mano (eso quita la pausa). As
 
 Log en `logs\AAAA-MM-DD.log`, capturas de error en `capturas\`.
 
+## Datos incorrectos (10-dic-2026)
+Antes de abrir CSHP valida el **cliente** (`clientedescuento`) y el **SKU** (`cotizador`) en ConsumosCS. Si no existen
+(p. ej. `HPC0019`, `HPC0004328`), la solicitud va a Revisar con "Datos incorrectos: …" sin tocar CSHP, **no cuenta como falla
+y no detiene la corrida**. Lo mismo si CSHP borra el cliente/SKU del formulario. Las solicitudes importadas de SharePoint
+no pasan por la validación del formulario: de ahí vienen.
+
 ## Eficiencia y reintentos (9-dic-2026)
 - **Una sola sesión de CSHP** para toda la corrida (se renueva tras un error o cada 25 solicitudes).
 - **Confirmación en lote** contra el espejo al final (una sola espera para todas), no una espera por solicitud.
