@@ -553,7 +553,8 @@ async function main() {
 
   // Guarda en la app una llamada creada con el 110 registrado (se confirma en el espejo al final)
   async function guardarCreada(t, numero, tag) {
-    const e1 = await actualizar(t.id, { sync_status: 'synced', synced_at: ahora(), external_id: numero, sync_error: null })
+    // CSHP ya registró el 110 en el log de la llamada → Completa de una vez (el espejo la revisa al final y solo la regresa a Revisar si no cuadra)
+    const e1 = await actualizar(t.id, { sync_status: 'status_updated', synced_at: ahora(), external_id: numero, sync_error: null })
     if (e1) throw Object.assign(new Error(`${numero} creada y en NC en CSHP, pero no se guardó en la app: ${e1.message}`), { critico: true, numero })
     creadas.push({ t, numero, tag })
     console.log(`✅ ${tag} → ${numero}`)
@@ -703,17 +704,17 @@ async function main() {
     const res = await confirmarLote(creadas)
     for (const c of creadas) {
       const r = res.get(c.numero)
-      if (r?.estado === 'ok') await actualizar(c.t.id, { sync_status: 'status_updated', sync_error: null })
+      if (r?.estado === 'ok') { /* ya está en Completas */ }
       else if (r?.estado === 'distinta') {
         ok--; revisar++
         await actualizar(c.t.id, { sync_status: 'needs_review', external_id: null, external_id_anterior: c.numero, sync_error: `El espejo de CSHP no coincide: ${r.detalle}` })
         console.error(`🛑 ${c.tag}: el espejo no coincide (${r.detalle}) → Revisar`)
       } else if (r?.estado === 'sin_nc') {
         ok--; revisar++
-        await actualizar(c.t.id, { sync_error: `${c.numero} existe pero el espejo no la muestra en 110 (${r.detalle})` })
+        await actualizar(c.t.id, { sync_status: 'synced', sync_error: `${c.numero} existe pero el espejo no la muestra en 110 (${r.detalle})` })
         console.error(`🟧 ${c.tag}: ${c.numero} sin 110 en el espejo → queda en Revisar (falta NC)`)
       } else {
-        await actualizar(c.t.id, { sync_status: 'status_updated', sync_error: 'Sin confirmar en el espejo de CSHP al terminar la corrida; el dashboard la valida.' })
+        /* el espejo no la trajo a tiempo: queda en Completas; el dashboard la vuelve a validar contra CSHP */
       }
     }
     const conf = [...res.values()].filter((r) => r.estado === 'ok').length
