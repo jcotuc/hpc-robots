@@ -590,7 +590,15 @@ async function main() {
   }
   // Modo PDF: un solo navegador, oculto (headless); imprime SumatraPDF
   const abrirPdf = async () => {
-    const b = await chromium.launch({ headless: !VISIBLE, slowMo: LENTO ? 250 : 0 })
+    // NAVEGADOR_OCULTO (.env): cómo trabaja sin que se vea, si en esa PC el modo oculto normal no carga CSHP
+    //   (vacío) = oculto normal · chromium = oculto con el Chromium completo (usa el proxy/red como el navegador normal)
+    //   minimizado = navegador normal pero fuera de la pantalla (no se ve, funciona como el modo visible)
+    const modo = (process.env.NAVEGADOR_OCULTO || '').trim().toLowerCase()
+    const opc = VISIBLE ? { headless: false }
+      : modo === 'chromium' ? { headless: true, channel: 'chromium' }
+      : modo === 'minimizado' ? { headless: false, args: ['--window-position=-32000,-32000', '--window-size=1280,900'] }
+      : { headless: true }
+    const b = await chromium.launch({ ...opc, slowMo: LENTO ? 250 : 0 })
     const p = await (await b.newContext({ acceptDownloads: true })).newPage()
     p.setDefaultTimeout(30_000)
     p.on('dialog', async (d) => { console.log(`   💬 CSHP: ${d.message()}`); await d.accept().catch(() => {}) })
