@@ -187,6 +187,7 @@ def _cv():
 
 def bajar(url, timeout=60):
     """Bytes de la foto (cache local). 404/400 = no existe (permanente)."""
+    latido()
     archivo = CACHE / (hashlib.sha1(url.encode()).hexdigest() + ".img")
     if archivo.exists():
         return archivo.read_bytes()
@@ -234,6 +235,14 @@ def huella(datos):
     from PIL import Image
     img = abrir_pil(datos)
     return str(imagehash.phash(img)), str(imagehash.phash(img.transpose(Image.FLIP_LEFT_RIGHT)))
+
+
+def latido():
+    """Mantiene vivo el candado mientras la corrida trabaja (historial largo, IA lenta)."""
+    try:
+        os.utime(CANDADO, None)
+    except Exception:
+        pass
 
 
 def ham(a, b):
@@ -416,6 +425,7 @@ def analizar(sb, g, historial, usar_ia):
 
     ia, ia_err = None, None
     if usar_ia and bytes_ia:
+        latido()
         try:
             ia = revisar_ia(bytes_ia)
         except Exception as e:
@@ -472,7 +482,8 @@ def main():
     maximo = int(os.environ.get("MAX_POR_CORRIDA", "30"))
     usar_ia = not a.sin_ia and bool(os.environ.get("OLLAMA_MODEL", "").strip())
 
-    if CANDADO.exists() and time.time() - CANDADO.stat().st_mtime < 3600:
+    # El candado se "toca" en cada foto/solicitud: solo se da por muerto si nadie lo toca en 20 min
+    if CANDADO.exists() and time.time() - CANDADO.stat().st_mtime < 1200:
         log.info("Otra corrida está activa (.analisis.lock). Salgo.")
         return
     CANDADO.write_text(str(os.getpid()))
