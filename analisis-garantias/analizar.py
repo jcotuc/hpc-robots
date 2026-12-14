@@ -324,7 +324,7 @@ def revisar_ia(fotos_bytes):
 
 # ---------- Historial ----------
 def cargar_historial(sb, dias):
-    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).isoformat()
+    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%SZ")  # sin "+": en la URL se vuelve espacio
     filas = sb.get_todo(f"garantias_fotos?select=garantia_id,url,phash,phash_espejo,garantias_manuales(sku_reportado)"
                         f"&created_at=gte.{desde}&order=id")
     for f in filas:
@@ -405,7 +405,7 @@ def analizar(sb, g, historial, usar_ia):
 
 def cargar_historial_inicial(sb, dias):
     """--historial: huella de las fotos ya existentes (no marca nada como analizado)."""
-    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).isoformat()
+    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%SZ")  # sin "+": en la URL se vuelve espacio
     filas = sb.get_todo(f"garantias_manuales?select=id,correlativo,datos_adjuntos&deleted=is.false&created_at=gte.{desde}&order=created_at")
     ya = {(f["garantia_id"], f["url"]) for f in cargar_historial(sb, dias)}
     hechas = 0
