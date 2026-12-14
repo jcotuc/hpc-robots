@@ -33,5 +33,7 @@ Antes: correr `sql\03_analisis_fotos.sql` de **hpc-garantias** en Supabase kkzo.
 | Volver a analizar algunas | `py analizar.py --solo 16845,13456` |
 | Solo duplicados, sin IA | `py analizar.py --sin-ia` |
 
+Fotos HEIC (iPhone): opcional `py -m pip install --user pillow-heif` **solo en una PC dedicada** (sube Pillow a 13 y rompe streamlit/ttkbootstrap). Sin eso, esas fotos quedan anotadas en `ia_error` y el resto se analiza igual.
+
 Logs en `logs\`, cache de fotos y huellas en `cache\` (se puede borrar; se vuelve a bajar).
 Si la IA falla, la solicitud igual queda analizada (duplicados) con el error en `ia_error`.
