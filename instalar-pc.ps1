@@ -8,7 +8,7 @@
   En la PC ANTERIOR (apagar esos robots ahi, ANTES de -Programar en la nueva):
     .\instalar-pc.ps1 -Robots kardex,solicitud-repuestos,despacho-repuestos -Apagar
 
-  Robots: digitadores correos jefe truper kardex solicitud-repuestos despacho-repuestos auditor-repuestos citas guias mimo ingreso-maquinas
+  Robots: digitadores correos jefe truper kardex solicitud-repuestos despacho-repuestos auditor-repuestos citas guias mimo ingreso-maquinas analisis-garantias
   Grupos: bodega = kardex + todos los de repuestos (un robot nuevo de bodega se agrega a $GRUPOS)
     .\instalar-pc.ps1 -Robots bodega
   Los .env NO vienen en git: copialos de la PC anterior a la misma carpeta antes de correr esto.
@@ -25,7 +25,7 @@ $TAREAS = @{
   'jefe' = @('HPC Jefe', 'HPC Jefe Cerebro', 'HPC Jefe Telegram'); 'kardex' = @('HPC Kardex')
   'solicitud-repuestos' = @('HPC Solicitud Repuestos'); 'despacho-repuestos' = @('HPC Despacho Repuestos')
   'auditor-repuestos' = @('HPC Auditor Repuestos'); 'citas' = @('HPC Citas CSHP'); 'guias' = @('HPC Guias CSHP'); 'mimo' = @('HPC MiMO CSHP')
-  'ingreso-maquinas' = @('HPC Ingreso Maquinas')
+  'ingreso-maquinas' = @('HPC Ingreso Maquinas'); 'analisis-garantias' = @('HPC Analisis Garantias')
 }
 # Grupos por PC: un robot nuevo de bodega se agrega aqui y queda en todos los comandos
 $GRUPOS = @{ 'bodega' = @('kardex', 'solicitud-repuestos', 'despacho-repuestos', 'auditor-repuestos') }
@@ -81,6 +81,12 @@ foreach ($r in $Robots) {
     } else { Mal 'Python no esta instalado (py)' }
   }
   switch ($r) {
+    'analisis-garantias' {
+      if (Get-Command ollama -ErrorAction SilentlyContinue) {
+        if ((ollama list) -match 'qwen2.5vl') { Ok 'IA de fotos qwen2.5vl' } else { Ojo 'Falta el modelo de fotos: ollama pull qwen2.5vl:7b (o deja OLLAMA_MODEL vacio en .env)' }
+      } else { Ojo 'Sin Ollama: el robot solo revisa fotos duplicadas (OLLAMA_MODEL vacio en .env)' }
+      Ojo 'Primera vez en esta PC: correr.cmd --historial (huella de las fotos anteriores)'
+    }
     'kardex' { Ojo 'Kardex necesita la app KardexWmsSap.exe instalada, con sesion, y Windows DESBLOQUEADO a las 6:30, 12:30 y 17:30' }
     'correos' { if (Get-Process OUTLOOK -ErrorAction SilentlyContinue) { Ok 'Outlook abierto' } else { Mal 'Outlook clasico no esta abierto (con la cuenta que envia)' } }
     'jefe' {

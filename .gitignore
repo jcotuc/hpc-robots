@@ -45,3 +45,8 @@ cotizador/foto-clientedescuento.json
 cotizador/estado-clientedescuento.json
 cotizador/foto-llamadaguia.json
 cotizador/estado-llamadaguia.json
+
+# Análisis de garantías: cache de fotos/huellas y candado
+analisis-garantias/cache/
+analisis-garantias/.analisis.lock
+__pycache__/

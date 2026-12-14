@@ -27,6 +27,7 @@ y el **Jefe** (robot auditor). Node ESM, `.env` por carpeta (`node --env-file=.e
 | `jefe\` | Audita a los robots (ver abajo) | HPCLPJCOTUC | HPC Jefe, **c/3 min**, 6–21 | kkzo + ConsumosCS |
 | `guias\` | Status 106 + imprime guía y diagnóstico | HPCPCLOGISTICA (token) | HPC Guias CSHP, c/3 min | solo monitor |
 | `garantias\` | Garantías manuales NDC → llamada (HPCS016) + TLS - NC Autorizada | **una sola PC** (la que tenga la tarea) | manual (`correr.cmd [solicitudes]`) o HPC Garantias, L–S c/10 min 7–19 (`programar-tarea.cmd`); corrida detenida → `.pausa-garantias` hasta correr a mano | kkzo |
+| `analisis-garantias\` | Analiza solicitudes NUE de hpc-garantias: fotos repetidas (pHash todo el historial + ORB mismo SKU) y óxido/desgaste/roto con Ollama (`qwen2.5vl:7b`, opcional). Escribe `ia_*` en `garantias_manuales` + `garantias_fotos`; la app arma la sugerencia (con reglas de texto) y **logística decide**. Python | por definir (una sola PC, con Ollama si usa IA) | HPC Analisis Garantias, L–S c/5 min 6–21 | kkzo |
 | `espejo-cshp\` | Copia llamadas de CSHP (SQL `SRVHPCDB01`, solo lectura, Windows auth) a ConsumosCS `cshp_*` c/10 s + botón Actualizar | HPCLPJCOTUC | HPC Espejo CSHP, c/5 min 24 h (cada corrida ~4.5 min) | ConsumosCS |
 | `truper\` | Catálogo Truper → Excel/CSV/JSON (sin precios, sin CSHP) | HPCLPJCOTUC | HPC Truper, **día 1 de cada mes 2:00**, 2–3 h | solo monitor |
 | `cotizador\` | Excel de Team BI (OneDrive) → `cotizador` + `clientedescuento` + `llamadaguia` | HPCLPJCOTUC | HPC Cotizador, c/10 min 6:40–21:00 | ConsumosCS |

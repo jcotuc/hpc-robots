@@ -46,7 +46,7 @@ const HORARIOS = {
   'ingreso-maquinas': { dias: LS, desde: '06:00', hasta: '21:00' },
 }
 const NOMBRES = { citas: 'Citas', guias: 'Guías', digitadores: 'Digitadores', correos: 'Correos', garantias: 'Garantías', truper: 'Catálogo Truper',
-  'solicitud-repuestos': 'Solicitud de repuestos', 'despacho-repuestos': 'Despacho de repuestos', 'auditor-repuestos': 'Auditor de repuestos', kardex: 'Kardex (inventario)', espejo: 'Espejo CSHP', cotizador: 'Cotizador', 'ingreso-maquinas': 'Ingreso de máquinas' }
+  'solicitud-repuestos': 'Solicitud de repuestos', 'despacho-repuestos': 'Despacho de repuestos', 'auditor-repuestos': 'Auditor de repuestos', kardex: 'Kardex (inventario)', espejo: 'Espejo CSHP', cotizador: 'Cotizador', 'ingreso-maquinas': 'Ingreso de máquinas', 'analisis-garantias': 'Análisis de garantías' }
 /* Robots que se corren a mano: si no reportan no es falla; solo importa si tienen pendientes esperando */
 /* Robots que corren pocas veces al día: solo están 'caídos' si pasan más de estos minutos sin reportar (kardex: 6:30, 12:30 y 17:30) */
 const LIMITE_MIN = { kardex: 7 * 60 }
