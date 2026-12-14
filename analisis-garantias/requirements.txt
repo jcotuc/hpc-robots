@@ -1,4 +1,5 @@
 imagehash
 opencv-python
 pillow
+pillow-heif
 numpy

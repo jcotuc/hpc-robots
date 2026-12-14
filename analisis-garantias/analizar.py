@@ -197,12 +197,42 @@ def bajar(url, timeout=60):
     return datos
 
 
+def formato(datos):
+    """Qué es realmente el archivo (para el log cuando no se puede leer)."""
+    c = datos[:32]
+    if b"ftyp" in c[:12]:
+        return "HEIC/AVIF/video (" + c[8:12].decode("ascii", "ignore") + ")"
+    if c.lstrip()[:1] == b"<":
+        return "HTML (no es foto)"
+    if not datos:
+        return "vacío"
+    return "desconocido " + c[:8].hex()
+
+
+def abrir_pil(datos):
+    """Abre la foto con Pillow (con HEIC si está pillow-heif). Error claro si no es imagen."""
+    import io
+    from PIL import Image, ImageOps
+    try:
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+    except Exception:
+        pass
+    try:
+        return ImageOps.exif_transpose(Image.open(io.BytesIO(datos))).convert("RGB")
+    except Exception:
+        raise FotoIlegible(f"no es una imagen legible ({formato(datos)})")
+
+
+class FotoIlegible(Exception):
+    """La foto existe pero no se puede leer (video, HEIC sin soporte, HTML...). No se reintenta."""
+
+
 def huella(datos):
     """pHash normal y en espejo (hex) a partir de los bytes."""
-    import io
     import imagehash
-    from PIL import Image, ImageOps
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(datos))).convert("RGB")
+    from PIL import Image
+    img = abrir_pil(datos)
     return str(imagehash.phash(img)), str(imagehash.phash(img.transpose(Image.FLIP_LEFT_RIGHT)))
 
 
@@ -225,8 +255,8 @@ def orb(url, datos=None):
     else:
         datos = datos if datos is not None else bajar(url)
         img = cv2.imdecode(np.frombuffer(datos, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
-        if img is None:
-            raise RuntimeError("no es una imagen válida")
+        if img is None:   # HEIC u otro formato que OpenCV no abre: pasar por Pillow
+            img = cv2.cvtColor(np.array(abrir_pil(datos)), cv2.COLOR_RGB2GRAY)
         h, w = img.shape
         if w > ANCHO_ORB:
             img = cv2.resize(img, (ANCHO_ORB, int(h * ANCHO_ORB / w)))
@@ -300,8 +330,7 @@ Si no se ve claro, pon false. No inventes."""
 
 def jpg_reducida(datos, lado=1024):
     import io
-    from PIL import Image, ImageOps
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(datos))).convert("RGB")
+    img = abrir_pil(datos)
     img.thumbnail((lado, lado))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
@@ -358,8 +387,11 @@ def analizar(sb, g, historial, usar_ia):
         except urllib.error.HTTPError as e:
             errores.append(f"foto no disponible (HTTP {e.code})")
             continue
-        except Exception as e:
-            raise RuntimeError(f"no se pudo leer una foto: {e}")
+        except FotoIlegible as e:
+            errores.append(f"foto {len(errores) + 1}: {e}")
+            continue
+        except Exception as e:   # red (SSL, timeout…): se reintenta en la próxima corrida
+            raise RuntimeError(f"no se pudo bajar una foto: {e}")
         bytes_ia.append(datos)
         nueva = {"garantia_id": g["id"], "url": url, "phash": ph, "phash_espejo": phe, "sku": (g.get("sku_reportado") or "").strip()}
         nuevas.append(nueva)
