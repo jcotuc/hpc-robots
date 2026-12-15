@@ -1,2 +1,5 @@
 pdfs/
 bin/
+# Grabaciones de Playwright codegen: traen usuario y contraseña de CSHP
+grabacion*.js
+parte*.js
