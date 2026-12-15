@@ -37,6 +37,7 @@ Resultado: `estado` = `hecho` o `error` + `error_motivo`. Lo registrado antes de
 | `npm.cmd run una -- LLS21-XXXXXX` | Igual pero imprime |
 | `npm.cmd run reimprimir -- LLS21-XXXXXX` | Solo vuelve a imprimir la hoja |
 | `npm.cmd run prod` | Todos los pendientes (lo que corre la tarea) |
+| `npm.cmd run vivo` (o doble clic en `monitor.cmd`) | Monitor en vivo: cada corrida de la tarea aparece sola, con totales del día y aviso si pasan >6 min sin corridas en horario |
 
 `una`, `leer` y `reimprimir` no revisan el interruptor. `prod` solo trabaja con `ing_config.robot_activo = true`.
 

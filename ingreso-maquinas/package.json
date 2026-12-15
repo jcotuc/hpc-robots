@@ -11,6 +11,7 @@
     "reimprimir": "node --env-file=.env ingresar.mjs --prod --reimprimir",
     "prod:visible": "node --env-file=.env ingresar.mjs --prod --visible",
     "prod": "node --env-file=.env ingresar.mjs --prod",
+    "vivo": "node ver-vivo.mjs",
     "grabar": "playwright codegen --channel chrome https://taller.hpc.com.gt/CSHP"
   },
   "dependencies": {
