@@ -93,7 +93,7 @@ Robots manuales en `MANUALES` de `revisar.mjs` (garantias, truper): no se marcan
 - Al agregar un robot nuevo: actualizar este archivo, el `README.md` raíz, `ROBOTS` en `monitor\index.html` y `NOMBRES` (y `MANUALES` si aplica) en `jefe\revisar.mjs`.
 - La app de garantías (enum `sync_status_enum`) no tiene `rejected`: filtrar estados en código, no en la URL.
 - `garantias_manuales` es escribible con anon key (RLS pendiente de revisar). El dashboard es público y muestra correos en la bitácora.
-- Pendientes: riesgos de envío duplicado en correos, RLS de garantias_manuales, privacidad del dashboard, archivar repos viejos.
+- Pendientes: hpc-garantias "NDC masiva" no guarda `ia_sugerencia` (solo la decisión una por una, dic-2026), riesgos de envío duplicado en correos, RLS de garantias_manuales, privacidad del dashboard, archivar repos viejos.
 - Cambios en `shared\` llegan a todas las PCs con `git pull`: probar en QA antes del push.
 
 ## Hacia dónde va (Jefe 2.0) — meta: que el Jefe sea independiente, sin depender de Claude ni de IA externa
