@@ -5,7 +5,7 @@
  *   1. Espejo (cshp_llamadas): solo informa status/centro y se detiene si la llamada está cerrada
  *   2. Abre la llamada en CSHP y ANTES de tocar nada revisa en Cambiar Status que CSHP ofrezca 101 T - En Ruta
  *      (sale sin Aceptar). Si no lo ofrece, se detiene sin cambiar nada
- *   3. Modificar → agrega al final del comentario (sin borrar lo que trae):
+ *   3. Modificar → Centro de servicio = CSHP_CENTRO_DESTINO (HPCS016 Zona 6) si es otro → agrega al final del comentario (sin borrar lo que trae):
  *          INGRESADO POR <NOMBRE> <dd-mm-aaaa>
  *          ACCESORIOS: <accesorios de la app o NINGUNO>
  *      → Aceptar, y vuelve a abrir la llamada para confirmar que quedó guardado
@@ -51,6 +51,8 @@ const STATUS_NUEVO = (process.env.CSHP_STATUS_NUEVO || '101').trim()            
 // la propia lista "Nuevo Status" de CSHP, que solo ofrece los status permitidos desde el actual.
 const YA_EN_RUTA = /en\s*ruta/i
 const IMPRESORA = (process.env.IMPRESORA_DIAGNOSTICO || '').trim()
+// Centro de servicio al que se pasa la llamada al ingresarla (por ahora Zona 6 / Nodus = HPCS016). Vacío = no cambia el centro
+const CENTRO_DESTINO = (process.env.CSHP_CENTRO_DESTINO ?? 'HPCS016').trim().toUpperCase()
 const ROBOT = (process.env.ROBOT_NOMBRE || 'robot-ingreso-maquinas').trim().toLowerCase()
 const MAX = Number(process.env.MAX_INGRESOS ?? 0) || Infinity
 const RESERVA_MS = 30 * 60 * 1000
@@ -241,30 +243,75 @@ const vecesEnLog = (page, texto) => filasLog(page).filter({ hasText: texto }).co
 const ultimoStatus = (page) => filasLog(page).first().locator('td').nth(2).innerText({ timeout: 2_000 }).then((t) => t.trim()).catch(() => '')
 
 /** Modificar → agrega el texto al final del comentario → Aceptar → reabre la llamada y confirma que quedó */
-async function agregarComentario(page, numero, texto, linea1) {
+/** Centro de servicio de la llamada abierta: { valor: 'HPCS016', texto: 'Zona 6 ...' } */
+async function centroActual(page) {
+  return page.locator('#FrmLLamadasServ_CmbCentro').first()
+    .evaluate((sel) => ({ valor: (sel.value || '').trim(), texto: (sel.options[sel.selectedIndex]?.text || '').trim() }))
+    .catch(() => null)
+}
+const esCentro = (c, codigo) => Boolean(c && codigo && (c.valor.toUpperCase() === codigo || normal(c.texto).includes(codigo)))
+
+/** Modificar → (centro) → (comentario al final) → Aceptar → reabre la llamada y confirma que quedó.
+ *  texto/linea1 = null si el comentario ya está; centro = null si no hay que cambiarlo */
+async function modificarLlamada(page, numero, { texto = null, linea1 = null, centro = null }) {
   await page.getByRole('button', { name: 'Modificar' }).click({ timeout: 10_000 })
   await esperarCSHP(page)
   const campo = page.locator('#FrmLLamadasServ_TxtComentario')
   await campo.waitFor({ state: 'visible', timeout: 15_000 })
-  if (!(await campo.isEditable().catch(() => false))) throw new Error('Después de Modificar el comentario no se puede editar')
-  const base = (await campo.inputValue()).replace(/\s+$/, '')
-  if (normal(base).includes(normal(linea1))) return 'ya_estaba'
-  const nuevo = base ? `${base}\n\n${texto}` : texto
-  for (let intento = 1; intento <= 3; intento++) {
-    await campo.fill(nuevo)
-    await campo.press('Tab').catch(() => {})   // salir del cuadro antes de Aceptar (el postback se "come" el clic)
+
+  // 1. Centro primero: su postback puede recargar el formulario
+  if (centro) {
+    const combo = page.locator('#FrmLLamadasServ_CmbCentro')
+    if (!(await combo.isEnabled().catch(() => false))) throw new Error('Después de Modificar, CSHP no deja cambiar el Centro de servicio. No se guardó nada')
+    const ops = await combo.locator('option').evaluateAll((os) => os.map((o) => ({ v: o.value.trim(), t: (o.textContent || '').trim() })))
+    const op = ops.find((o) => o.v.toUpperCase() === centro) || ops.find((o) => normal(o.t).includes(centro))
+    if (!op) throw new Error(`El centro ${centro} no aparece en la lista de CSHP. No se guardó nada`)
+    await combo.selectOption(op.v)
     await esperarCSHP(page)
-    if (normal(await campo.inputValue().catch(() => '')) === normal(nuevo)) break
-    if (intento === 3) throw new Error('No se pudo escribir el comentario en CSHP (el cuadro quedó distinto)')
+    await revisarError(page, `Centro ${centro}`)
+    if (!esCentro(await centroActual(page), centro)) throw new Error(`El centro no quedó en ${centro} antes de Aceptar. No se guardó nada`)
   }
+
+  // 2. Comentario al final (sin borrar lo que trae)
+  let base = ''
+  if (texto) {
+    if (!(await campo.isEditable().catch(() => false))) throw new Error('Después de Modificar el comentario no se puede editar')
+    base = (await campo.inputValue()).replace(/\s+$/, '')
+    if (normal(base).includes(normal(linea1))) texto = null
+    else {
+      const nuevo = base ? `${base}\n\n${texto}` : texto
+      for (let intento = 1; intento <= 3; intento++) {
+        await campo.fill(nuevo)
+        await campo.press('Tab').catch(() => {})   // salir del cuadro antes de Aceptar (el postback se "come" el clic)
+        await esperarCSHP(page)
+        if (normal(await campo.inputValue().catch(() => '')) === normal(nuevo)) break
+        if (intento === 3) throw new Error('No se pudo escribir el comentario en CSHP (el cuadro quedó distinto). No se guardó nada')
+      }
+    }
+  }
+
   await clic(page, '#FrmLLamadasServ_CmdAceptar')
   await esperarCSHP(page)
-  await revisarError(page, 'Modificar comentario')
+  await revisarError(page, 'Modificar')
   await abrirLlamada(page, numero)
-  const guardado = await comentarioActual(page)
-  if (!normal(guardado).includes(normal(linea1))) throw new Error(`CSHP no guardó el comentario de ingreso. Captura: ${await captura(page, `${numero}-comentario`)}`)
-  if (base && !normal(guardado).startsWith(normal(base).slice(0, 40))) throw new Error('El comentario anterior de la llamada cambió al guardar. Revisar en CSHP')
-  return 'agregado'
+  if (texto) {
+    const guardado = await comentarioActual(page)
+    if (!normal(guardado).includes(normal(linea1))) throw new Error(`CSHP no guardó el comentario de ingreso. Captura: ${await captura(page, `${numero}-comentario`)}`)
+    if (base && !normal(guardado).startsWith(normal(base).slice(0, 40))) throw new Error('El comentario anterior de la llamada cambió al guardar. Revisar en CSHP')
+  }
+  if (centro && !esCentro(await centroActual(page), centro)) throw new Error(`CSHP no guardó el centro ${centro}. Captura: ${await captura(page, `${numero}-centro`)}`)
+}
+
+/** SOLO LECTURA: entra a Modificar para ver si el centro se puede cambiar y sale SIN Aceptar (reabre la llamada) */
+async function probarCentro(page, numero, centro) {
+  await page.getByRole('button', { name: 'Modificar' }).click({ timeout: 10_000 })
+  await esperarCSHP(page)
+  const combo = page.locator('#FrmLLamadasServ_CmbCentro')
+  const editable = await combo.isEnabled().catch(() => false)
+  const ops = await combo.locator('option').evaluateAll((os) => os.map((o) => ({ v: o.value.trim(), t: (o.textContent || '').trim() }))).catch(() => [])
+  const op = ops.find((o) => o.v.toUpperCase() === centro) || ops.find((o) => normal(o.t).includes(centro))
+  await abrirLlamada(page, numero)
+  return { editable, op }
 }
 
 /** Cambiar Status → código → Aceptar. Solo vuelve a presionar Aceptar si el log confirma que NO se registró */
@@ -442,6 +489,16 @@ async function procesar(page, a) {
 
   if (SOLO_LEER) {
     log(`   ↳ Último cambio de status en el log: ${ultimo || '(ninguno)'}`)
+    if (CENTRO_DESTINO) {
+      const cen = await centroActual(page)
+      if (esCentro(cen, CENTRO_DESTINO)) log(`   ↳ Centro: ${cen.texto || cen.valor} (ya es ${CENTRO_DESTINO}, no se cambia)`)
+      else {
+        const pc = await probarCentro(page, numero, CENTRO_DESTINO)
+        log(`   ↳ Centro: ${cen ? cen.texto || cen.valor : '(no se pudo leer)'} → se cambiaría a ${CENTRO_DESTINO}` +
+          ` · en Modificar ${pc.editable ? 'SÍ se puede cambiar' : 'NO se puede cambiar (el ingreso fallaría)'}` +
+          ` · opción ${pc.op ? `${pc.op.v} = ${pc.op.t}` : 'NO encontrada'}`)
+      }
+    }
     log(`   ↳ Comentario actual:\n${String(comentario ?? '(no se pudo leer)').split(/\r?\n/).map((l) => `        ${l}`).join('\n')}`)
     log(normal(comentario).includes(normal(linea1)) ? '   ↳ El texto de ingreso YA está en el comentario' : `   ↳ Se agregaría al final:\n        ${texto.replace('\n', '\n        ')}`)
     await imprimirHoja(page, numero, { imprimir: false })
@@ -457,12 +514,18 @@ async function procesar(page, a) {
     return 'ok'
   }
 
-  // 3. Comentario
-  if (a.comentario_cshp_en || normal(comentario).includes(normal(linea1))) log('   ↪️ Comentario de ingreso ya está en la llamada')
-  else {
-    await agregarComentario(page, numero, texto, linea1)
-    log('   ↳ Comentario agregado')
+  // 3. Modificar: centro de servicio (si es otro) + comentario (si no está), en una sola pasada
+  const faltaComentario = !a.comentario_cshp_en && !normal(comentario).includes(normal(linea1))
+  const cen = CENTRO_DESTINO ? await centroActual(page) : null
+  const faltaCentro = Boolean(CENTRO_DESTINO) && !esCentro(cen, CENTRO_DESTINO)
+  if (CENTRO_DESTINO && !cen) throw new Error('No se pudo leer el Centro de servicio de la llamada en CSHP. No se cambió nada')
+  if (faltaComentario || faltaCentro) {
+    await modificarLlamada(page, numero, { texto: faltaComentario ? texto : null, linea1, centro: faltaCentro ? CENTRO_DESTINO : null })
+    if (faltaCentro) log(`   ↳ Centro: ${cen.texto || cen.valor} → ${CENTRO_DESTINO}`)
+    if (faltaComentario) log('   ↳ Comentario agregado')
   }
+  if (!faltaCentro && CENTRO_DESTINO) log(`   ↪️ Centro ya es ${cen.texto || cen.valor}`)
+  if (!faltaComentario) log('   ↪️ Comentario de ingreso ya está en la llamada')
   if (!a.comentario_cshp_en) await marcar(a, { comentario_cshp_en: ahora() })
 
   // 4. Status → T - En Ruta
@@ -479,7 +542,7 @@ async function procesar(page, a) {
     impresa = await imprimirHoja(page, numero, { imprimir: !SIN_IMPRIMIR })
     if (impresa) await marcar(a, { impreso_en: ahora() })
   }
-  resumen(`${numero}  OK  comentario · T - En Ruta · ${impresa ? 'hoja impresa' : 'hoja SIN imprimir'}`)
+  resumen(`${numero}  OK  ${CENTRO_DESTINO ? `${CENTRO_DESTINO} · ` : ''}comentario · T - En Ruta · ${impresa ? 'hoja impresa' : 'hoja SIN imprimir'}`)
   return impresa ? 'ok' : 'sin_imprimir'
 }
 

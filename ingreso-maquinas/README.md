@@ -5,7 +5,7 @@ App: **Ingreso de máquinas · Logística** (ConsumosCS, `/ingreso/logistica`, t
 ## Qué hace (por cada ingreso `pendiente`)
 1. Espejo (`cshp_llamadas`): solo informa status y centro; se detiene si la llamada está cerrada.
 2. CSHP → abre la llamada → revisa en **Cambiar Status** (sin Aceptar) que CSHP ofrezca **101 T - En Ruta**. Si no, se detiene sin tocar nada. El status de origen NO se valida por nombre (CSHP muestra "Abrir", la base "Sin Recepción").
-3. **Modificar** → agrega al final del comentario (no borra lo que trae) → Aceptar → reabre y confirma:
+3. **Modificar** → si la llamada es de otro centro, cambia **Centro de servicio a HPCS016 (Zona 6)** (`CSHP_CENTRO_DESTINO`; vacío = no cambia) → agrega al final del comentario (no borra lo que trae) → Aceptar → reabre y confirma:
    ```
    INGRESADO POR <PRIMER NOMBRE> <dd-mm-aaaa>
    ACCESORIOS: <accesorios de la app, separados por coma | NINGUNO>
@@ -32,7 +32,7 @@ Resultado: `estado` = `hecho` o `error` + `error_motivo`. Lo registrado antes de
 | Comando | Hace |
 |---|---|
 | `npm.cmd run listar` | Pendientes de la app. No abre CSHP |
-| `npm.cmd run leer -- LLS21-XXXXXX` | Solo lectura: status, comentario actual, texto que agregaría y baja el PDF a `pdfs\` (no imprime, no cambia nada) |
+| `npm.cmd run leer -- LLS21-XXXXXX` | Solo lectura: status, centro (y si se puede cambiar en Modificar, sin Aceptar), comentario actual, texto que agregaría y baja el PDF a `pdfs\` (no imprime, no cambia nada) |
 | `npm.cmd run una:sin-imprimir -- LLS21-XXXXXX` | Procesa SOLO ese ingreso, visible y lento; guarda el PDF sin imprimir |
 | `npm.cmd run una -- LLS21-XXXXXX` | Igual pero imprime |
 | `npm.cmd run reimprimir -- LLS21-XXXXXX` | Solo vuelve a imprimir la hoja |
