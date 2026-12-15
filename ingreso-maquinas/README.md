@@ -11,7 +11,7 @@ App: **Ingreso de máquinas · Logística** (ConsumosCS, `/ingreso/logistica`, t
    ACCESORIOS: <accesorios de la app, separados por coma | NINGUNO>
    ```
    Nombre = `perm_usuario_perfil.nombre` de quien registró; fecha = fecha del registro en la app.
-4. **Cambiar Status → 101 T - En Ruta** → Aceptar (confirma en el log; nunca duplica).
+4. **Cambiar Status** → **Guía Recepción** = 2 primeros dígitos de la **Fecha** de la llamada (09/04/2024 → `09`) → **101 T - En Ruta** → Aceptar (confirma en el log; nunca duplica). La Fecha se lee antes de tocar nada: si no se encuentra, no cambia la llamada.
 5. **Imprimir** (`#FrmLLamadasServ_CmdImprimir`) → PDF de la hoja de diagnóstico → `pdfs\` → SumatraPDF a `IMPRESORA_DIAGNOSTICO`.
 
 Cada paso queda marcado (`comentario_cshp_en`, `status_cshp_en`, `impreso_en`): un reintento sigue donde quedó.

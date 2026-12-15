@@ -9,7 +9,8 @@
  *          INGRESADO POR <NOMBRE> <dd-mm-aaaa>
  *          ACCESORIOS: <accesorios de la app o NINGUNO>
  *      → Aceptar, y vuelve a abrir la llamada para confirmar que quedó guardado
- *   4. Cambiar Status → 101 T - En Ruta → Aceptar (confirma en el log, nunca lo duplica)
+ *   4. Cambiar Status → Guía Recepción = 2 primeros dígitos de la Fecha de la llamada (09/04/2024 → "09")
+ *      → 101 T - En Ruta → Aceptar (confirma en el log, nunca lo duplica)
  *   5. Imprimir (#FrmLLamadasServ_CmdImprimir) → PDF de la hoja de diagnóstico → SumatraPDF a IMPRESORA_DIAGNOSTICO
  * Cada paso queda marcado en Supabase (comentario_cshp_en, status_cshp_en, impreso_en): si algo falla, el reintento
  * sigue desde donde quedó. Error → estado 'error' + error_motivo (se reintenta a mano: ver sql/01_ing_robot.sql).
@@ -159,7 +160,7 @@ async function cerrar(a, cambios) {
 }
 /** Status de la llamada según el espejo de CSHP (se actualiza cada ~5 min) */
 async function statusEspejo(llamada) {
-  const { data, error } = await sb.from('cshp_llamadas').select('cod_status, abierta, cod_centro').eq('num_documento', llamada).limit(1)
+  const { data, error } = await sb.from('cshp_llamadas').select('cod_status, abierta, cod_centro, fecha, guia_recep').eq('num_documento', llamada).limit(1)
   if (error) throw new Error(`Supabase (cshp_llamadas): ${error.message}`)
   const l = data[0]
   if (!l) return null
@@ -340,13 +341,54 @@ async function statusPermitidos(page, numero) {
   return ops
 }
 
-async function cambiarStatus(page, codigo) {
+/** Fecha de la llamada tal como la muestra CSHP ("09/04/2024 00:00:00") → { texto, guia: "09" }.
+ *  Se busca por id y, si no, junto a la etiqueta "Fecha" del encabezado. null si no se encuentra */
+async function fechaLlamada(page) {
+  const r = await page.evaluate(() => {
+    const re = /^\s*\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}/
+    const val = (e) => String((e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') ? e.value : e.textContent || '').trim()
+    for (const id of ['FrmLLamadasServ_TxtFecha', 'FrmLLamadasServ_LblFecha', 'FrmLLamadasServ_TxtFechaLlamada']) {
+      const e = document.getElementById(id)
+      if (e && re.test(val(e))) return { id, texto: val(e) }
+    }
+    const etiquetas = [...document.querySelectorAll('span, label, td, th, div, b, p')]
+      .filter((e) => e.childElementCount === 0 && e.offsetParent && e.textContent.trim().replace(/:$/, '') === 'Fecha')
+    const candidatos = [...document.querySelectorAll('input, span, td, div, label, b, p')]
+      .filter((e) => e.offsetParent && (e.tagName === 'INPUT' || e.childElementCount === 0) && re.test(val(e)))
+    for (const l of etiquetas) {
+      const sig = candidatos.find((e) => l.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
+      if (sig) return { id: sig.id || '(sin id)', texto: val(sig) }
+    }
+    return null
+  }).catch(() => null)
+  if (!r) return null
+  const dd = r.texto.match(/^\s*(\d{1,2})/)[1].padStart(2, '0')
+  return { ...r, guia: dd }
+}
+
+/** Cambiar Status → Guía Recepción (si viene) → código → Aceptar. Solo vuelve a presionar Aceptar si el log confirma que NO se registró */
+async function cambiarStatus(page, codigo, guia = null) {
   const { combo, ops } = await abrirCambioStatus(page)
   const op = ops.find((o) => o.v === codigo)
   if (!op) throw new Error(`No aparece el status ${codigo} en Nuevo Status (¿la llamada no está en Abrir?). Opciones: ${ops.map((o) => `${o.v}=${o.t}`).join(' | ')}`)
   const antes = await vecesEnLog(page, op.t)
+  // Guía Recepción (#FrmLLamadasServ_TxtGuiaStatus, confirmado en MiMo): antes del status y se confirma después,
+  // porque elegir el status puede recargar la ventana
+  const txtGuia = page.locator('#FrmLLamadasServ_TxtGuiaStatus')
+  if (guia) {
+    if (!(await txtGuia.isVisible().catch(() => false))) throw new Error('No aparece el cuadro Guía Recepción en Cambio de Status. No se cambió el status')
+    await txtGuia.fill(guia)
+  }
   await combo.selectOption(op.v)
   await esperarCSHP(page)
+  if (guia) {
+    for (let intento = 1; intento <= 3 && (await txtGuia.inputValue().catch(() => '')).trim() !== guia; intento++) {
+      await txtGuia.fill(guia)
+      await txtGuia.press('Tab').catch(() => {})   // salir del cuadro antes de Aceptar (el postback se "come" el clic)
+      await esperarCSHP(page)
+    }
+    if ((await txtGuia.inputValue().catch(() => '')).trim() !== guia) throw new Error(`No se pudo escribir "${guia}" en Guía Recepción. No se cambió el status`)
+  }
   for (let intento = 1; intento <= 2; intento++) {
     await clic(page, '#FrmLLamadasServ_CmdAceptarCambio')
     await esperarCSHP(page)
@@ -470,6 +512,18 @@ async function procesar(page, a) {
 
   await abrirLlamada(page, numero)
   const ultimo = await ultimoStatus(page)
+  // Fecha de la llamada → Guía Recepción (se lee ANTES de cambiar nada: si no se encuentra, no se toca la llamada)
+  const fecha = (!a.status_cshp_en && !REIMPRIMIR) ? await fechaLlamada(page) : null
+  if (!a.status_cshp_en && !REIMPRIMIR) {
+    if (!fecha && !SOLO_LEER) throw new Error(`No se encontró la Fecha de la llamada en CSHP (para la Guía Recepción). No se cambió nada. Captura: ${await captura(page, `${numero}-fecha`)}`)
+    log(`   ↳ Fecha en CSHP: ${fecha ? `${fecha.texto} (${fecha.id})` : 'NO ENCONTRADA'} → Guía Recepción "${fecha?.guia ?? '?'}"${esp.fecha ? ` · espejo: ${String(esp.fecha).slice(0, 10)}` : ''}`)
+    // Control: la fecha de la pantalla debe ser la misma del espejo (en cualquier orden día/mes); si no, quizá se leyó otro campo
+    const p = fecha?.texto.match(/^\s*(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/)
+    const e = String(esp.fecha || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (p && e && !(p[3] === e[1] && ((+p[1] === +e[3] && +p[2] === +e[2]) || (+p[1] === +e[2] && +p[2] === +e[3])))) {
+      log(`   ⚠️ La Fecha leída en pantalla (${fecha.texto}) no coincide con la del espejo (${e[0]}): revisar que sea el campo correcto`)
+    }
+  }
 
   // 2. ¿CSHP permite pasarla a 101? Se revisa ANTES de tocar el comentario (sale sin Aceptar)
   let yaEnRuta = false
@@ -531,7 +585,16 @@ async function procesar(page, a) {
   // 4. Status → T - En Ruta
   if (a.status_cshp_en) log('   ↪️ Status ya se había cambiado')
   else {
-    if (!yaEnRuta) log(`   ↳ Status → ${await cambiarStatus(page, STATUS_NUEVO)}`)
+    if (!yaEnRuta) {
+      log(`   ↳ Status → ${await cambiarStatus(page, STATUS_NUEVO, fecha.guia)} · Guía Recepción ${fecha.guia}`)
+      // Verificación (no detiene: el status ya quedó): la guía de recepción de la llamada
+      if (!(await page.locator('#FrmLLamadasServ_CmdImprimir').isVisible().catch(() => false))) await abrirLlamada(page, numero)
+      const quedo = (await page.locator('#FrmLLamadasServ_TxtGuiaRecep').inputValue({ timeout: 3_000 }).catch(() => null))
+      if (quedo !== null && quedo.trim() !== fecha.guia) {
+        a.nota = `Guía Recepción quedó "${quedo.trim()}" (se escribió "${fecha.guia}"): revisar en CSHP`
+        log(`   ⚠️ ${a.nota}`)
+      }
+    }
     await marcar(a, { status_cshp_en: ahora() })
   }
 
@@ -542,7 +605,7 @@ async function procesar(page, a) {
     impresa = await imprimirHoja(page, numero, { imprimir: !SIN_IMPRIMIR })
     if (impresa) await marcar(a, { impreso_en: ahora() })
   }
-  resumen(`${numero}  OK  ${CENTRO_DESTINO ? `${CENTRO_DESTINO} · ` : ''}comentario · T - En Ruta · ${impresa ? 'hoja impresa' : 'hoja SIN imprimir'}`)
+  resumen(`${numero}  OK  ${CENTRO_DESTINO ? `${CENTRO_DESTINO} · ` : ''}comentario · T - En Ruta${fecha ? ` (guía ${fecha.guia})` : ''} · ${impresa ? 'hoja impresa' : 'hoja SIN imprimir'}${a.nota ? ` · ⚠ ${a.nota}` : ''}`)
   return impresa ? 'ok' : 'sin_imprimir'
 }
 
@@ -591,7 +654,7 @@ async function main() {
         const r = await procesar(page, a)
         cuenta[r]++
         if (r !== 'leida') mon.ok(a.llamada, r === 'ok' ? 'Ingresada · T - En Ruta · hoja impresa' : 'Ingresada · hoja sin imprimir')
-        if (APP) await cerrar(a, { estado: 'hecho', procesado_en: ahora(), error_motivo: r === 'sin_imprimir' ? 'Hoja guardada en PDF sin imprimir (modo sin impresora)' : null })
+        if (APP) await cerrar(a, { estado: 'hecho', procesado_en: ahora(), error_motivo: a.nota || (r === 'sin_imprimir' ? 'Hoja guardada en PDF sin imprimir (modo sin impresora)' : null) })
       } catch (e) {
         cuenta.error++
         const motivo = corto(e)
