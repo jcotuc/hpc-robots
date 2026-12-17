@@ -494,7 +494,10 @@ async function main() {
 
   const { data, error } = await (SOLO_LISTAR ? q : q.select('*')).order('created_at', { ascending: true })
   if (error) throw new Error(`Supabase: ${error.message}`)
-  const tickets = (data || []).slice(0, MAX)
+  // Tickets de prueba (es_prueba, solo para que los asesores vean la app): nunca se tocan en CSHP
+  const pruebas = (data || []).filter((t) => t.es_prueba)
+  if (pruebas.length && !SOLO_LISTAR) await supabase.from('garantias_manuales').update({ last_sync_attempt_at: null }).in('id', pruebas.map((t) => t.id)).then(() => {}, () => {})
+  const tickets = (data || []).filter((t) => !t.es_prueba).slice(0, MAX)
   if (!tickets.length) { console.log('✅ Sin NDC pendientes'); mon.fin('Sin NDC pendientes'); return }
   if (SOLO.length && tickets.some((t) => !SOLO.includes(t.correlativo))) throw new Error('Llegó una solicitud fuera de --solo. No se toca CSHP.')
 
