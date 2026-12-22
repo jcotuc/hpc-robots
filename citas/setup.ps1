@@ -40,7 +40,8 @@ if ($crear) {
   if ($amb -ne 'prod') { $amb = 'qa' }
   $usuario = Read-Host '  Usuario CSHP'
   $pass = Leer-Secreto '  Contrasena CSHP'
-  $key = Leer-Secreto '  Supabase service_role key (Supabase > Settings > API)'
+  $key = Leer-Secreto '  Supabase service_role key de ConsumosCS (Supabase > Settings > API)'
+  $mkey = Leer-Secreto '  Supabase service_role key de kkzo (monitor de robots)'
   $solo = Read-Host '  Solo estas citas, ej. 1000,1001 (Enter = todas)'
   $pc = Read-Host '  Nombre de esta PC en el monitor, ej. PC Mostrador (Enter = nombre de Windows)'
   $contenido = @"
@@ -49,8 +50,10 @@ CSHP_QA_URL=https://tallerqa.hpc.com.gt/CSHP
 CSHP_PROD_URL=https://taller.hpc.com.gt/CSHP
 CSHP_USUARIO=$usuario
 CSHP_PASSWORD='$pass'
-SUPABASE_URL=https://kkzovradqpptmsaakqlb.supabase.co
+SUPABASE_URL=https://buzvogvkfdrlhboyndzy.supabase.co
 SUPABASE_SERVICE_ROLE_KEY='$key'
+MONITOR_SUPABASE_URL=https://kkzovradqpptmsaakqlb.supabase.co
+MONITOR_SUPABASE_KEY='$mkey'
 CSHP_CENTRO=Centro de Servicio Zona 4
 MAX_EQUIPOS=20
 SOLO_CITAS=$solo
