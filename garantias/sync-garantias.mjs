@@ -45,6 +45,8 @@ const SUPA_KEY = env('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ANON_KEY', 'NEXT_PUB
 const CENTRO = (process.env.CSHP_CENTRO || 'HPCS016').trim()          // único centro permitido (Z6)
 const VISIBLE = process.argv.includes('--visible')   // por defecto en segundo plano, como los demás robots (SYNC_HEADLESS ya no se usa)
 const SOLO_LISTAR = process.argv.includes('--solo-listar')
+// Clientes usados para probar la app (sin movimiento real). CLIENTES_PRUEBA en .env para agregar más (separados por coma).
+const CLIENTES_PRUEBA = ['HPC000978', ...String(process.env.CLIENTES_PRUEBA || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean)]
 const PROGRAMADO = process.argv.includes('--programado')   // lo corre la tarea "HPC Garantias" (oculto)
 const MAX = Number(process.env.MAX_GARANTIAS) || Infinity   // sin límite: todas las pendientes (MAX_GARANTIAS solo si se quiere limitar)
 const SOLO = String(arg('--solo') || process.env.SOLO_GARANTIAS || process.env.SYNC_ONLY || '')
@@ -564,6 +566,9 @@ async function main() {
   }
 
   async function procesar(t, tag) {
+    // Tickets de prueba visibles (cliente de prueba o "PRUEBA" en la descripción): nunca se crea llamada real
+    if (CLIENTES_PRUEBA.includes(String(t.codigo_cliente ?? '').trim().toUpperCase()) || /\bprueba\b/i.test(t.descripcion_problema ?? ''))
+      throw Object.assign(new Error('Ticket de PRUEBA: no se crea llamada en CSHP'), { datos: true })
     const malo = await datosInvalidos(t)
     if (malo) throw Object.assign(new Error(malo), { datos: true })
     // Antes de crear: ¿ya existe en CSHP una llamada de este ticket (corrida cortada a la mitad)?
