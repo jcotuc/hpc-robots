@@ -14,9 +14,12 @@ function ps(comando) {
 
 const comillas = (s) => `'${String(s).replace(/'/g, "''")}'`
 
+/** Impresoras de Windows: PowerShell → wmic. null si las dos están bloqueadas (se confía en el .env) */
 export function listarImpresoras() {
-  return ps('Get-CimInstance Win32_Printer | ForEach-Object { $_.Name }')
-    .split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  const limpiar = (t) => t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+  try { return limpiar(ps('Get-CimInstance Win32_Printer | ForEach-Object { $_.Name }')) } catch { /* PowerShell bloqueado */ }
+  try { return limpiar(execFileSync('wmic.exe', ['printer', 'get', 'name'], { encoding: 'utf8', windowsHide: true })).slice(1) } catch { /* sin wmic */ }
+  return null
 }
 
 export function impresoraPredeterminada() {
@@ -36,6 +39,12 @@ export function impresorasDelEnv() {
     diagnostico: (process.env.IMPRESORA_DIAGNOSTICO || '').trim(),
   }
   const hay = listarImpresoras()
+  if (!hay) {
+    // Sin PowerShell ni wmic no se puede revisar la lista: se usan los nombres del .env (SumatraPDF imprime por nombre)
+    const vacias = Object.entries(elegidas).filter(([, n]) => !n)
+    if (vacias.length) { console.error('❌ Faltan IMPRESORA_GUIA / IMPRESORA_DIAGNOSTICO en .env'); process.exit(1) }
+    return elegidas
+  }
   const faltan = Object.entries(elegidas).filter(([, n]) => !n || !hay.includes(n))
   if (faltan.length) {
     console.error('❌ Impresoras mal configuradas en .env:')

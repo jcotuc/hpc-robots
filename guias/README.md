@@ -31,3 +31,12 @@ npm.cmd run log -- LLS21-550699    historial de una llamada (pasos, impresora, v
 Archivos: `logs\resumen-AAAA-MM-DD.log` (una línea por llamada), `logs\detalle-AAAA-MM-DD.log` (todo), `registro.json`, `capturas\`.
 
 Para probar con una sola llamada: en `.env` pon `SOLO_LLAMADAS=LLS123-456`.
+
+
+## PC con PowerShell y CMD bloqueados (doble clic)
+Si sistemas bloqueó PowerShell/CMD pero permite ejecutar archivos `.cmd` con doble clic:
+1. Bajar el repo como ZIP (GitHub → Code → Download ZIP), extraer en `C:\Users\<usuario>\` y renombrar `hpc-robots-main` a `hpc-robots`.
+2. Doble clic en `guias\instalar.cmd` (dependencias, Chromium, SumatraPDF y preguntas del `.env`; modo PDF).
+3. Doble clic en `guias\probar.cmd` y después en `guias\programar-tarea.cmd`. Monitor: `guias\monitor.cmd`.
+Para actualizar sin Git: bajar el ZIP otra vez y copiar encima (sin borrar `.env`, `registro.json`, `logs`, `bin`, `pdfs`), luego `instalar.cmd` y responder N a reemplazar el `.env`.
+Si el doble clic también muestra "Restricciones", la PC no permite el robot: pedir a sistemas que la habilite.
