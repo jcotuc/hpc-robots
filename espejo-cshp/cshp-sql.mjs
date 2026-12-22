@@ -80,35 +80,39 @@ function enLista(valores, pref) {
   return { lista: nombres.join(','), params }
 }
 
-/** Llamadas + su historial completo por Llamada WMS */
-export async function llamadasPorDocumento(docs) {
-  if (!docs.length) return { llamadas: [], log: [] }
-  const { lista, params } = enLista(docs, 'd')
-  const llamadas = await q(`${SELECT_LLAMADA} WHERE ls.Num_Documento IN (${lista})`, params)
-  const log = await q(`${SELECT_LOG} WHERE lg.Num_Documento IN (${lista})`, params)
+/** Llamadas + su historial completo, buscando por la LLAVE COMPLETA (Cod_Empresa, Cod_Tipo, Num_Documento).
+ *  Así SQL Server va directo por la llave primaria (seek) en vez de recorrer los 4.7 M del log. */
+export async function llamadasPorClave(claves) {
+  if (!claves.length) return { llamadas: [], log: [] }
+  const params = {}
+  const filas = claves.map((c, i) => { params[`e${i}`] = c.Cod_Empresa; params[`t${i}`] = c.Cod_Tipo; params[`d${i}`] = c.Num_Documento; return `(@e${i}, @t${i}, @d${i})` }).join(',')
+  const K = `(VALUES ${filas}) k(e, t, d)`
+  const llamadas = await q(`${SELECT_LLAMADA}
+      INNER JOIN ${K} ON ls.Cod_Empresa = k.e AND ls.Cod_Tipo = k.t AND ls.Num_Documento = k.d`, params)
+  const log = await q(`${SELECT_LOG}
+      INNER JOIN ${K} ON lg.Cod_Empresa = k.e AND lg.Cod_Tipo = k.t AND lg.Num_Documento = k.d`, params)
   return { llamadas, log }
 }
 
-/** Busca por Llamada WMS o por número SAP (botón Actualizar) */
+/** Busca por Llamada WMS o por número SAP (botón Actualizar). Devuelve la llave completa */
 export async function buscarLlamadas(textos) {
   if (!textos.length) return []
   const { lista, params } = enLista(textos, 'b')
-  const r = await q(`SELECT DISTINCT Num_Documento FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
-                     WHERE Num_Documento IN (${lista}) OR DocSAP IN (${lista})`, params)
-  return r.map((x) => x.Num_Documento)
+  return q(`SELECT DISTINCT Cod_Empresa, Cod_Tipo, Num_Documento FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
+            WHERE Num_Documento IN (${lista}) OR DocSAP IN (${lista})`, params)
 }
 
 /** Documentos con movimiento en el log desde la marca (incremental) */
 export async function cambiosLog(desde) {
-  return q(`SELECT lg.Num_Documento, ${F('MAX(lg.Fecha)')} AS Fecha
+  return q(`SELECT lg.Cod_Empresa, lg.Cod_Tipo, lg.Num_Documento, ${F('MAX(lg.Fecha)')} AS Fecha
             FROM CSHP.dbo.TblLog_LlamadaServ lg WITH (NOLOCK)
             WHERE lg.Fecha > CONVERT(datetime, @desde, 126)
-            GROUP BY lg.Num_Documento`, { desde })
+            GROUP BY lg.Cod_Empresa, lg.Cod_Tipo, lg.Num_Documento`, { desde })
 }
 
 /** Llamadas registradas desde la marca (por si alguna no deja log al crearse) */
 export async function nuevasLlamadas(desde) {
-  return q(`SELECT Num_Documento FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
+  return q(`SELECT Cod_Empresa, Cod_Tipo, Num_Documento FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
             WHERE FechaReg > CONVERT(datetime, @desde, 126)`, { desde })
 }
 
@@ -200,4 +204,97 @@ export async function codigosCliente(desde) {
   return q(`SELECT Num_Documento, Cod_Socio, Cod_ClienteCS, CAST(Cod_Status AS nvarchar(20)) AS Cod_Status
             FROM CSHP.dbo.Tbl_LlamadaServ WITH (NOLOCK)
             WHERE Fecha >= CONVERT(datetime, @desde, 126) OR CAST(Cod_Status AS nvarchar(20)) <> '-1'`, { desde })
+}
+
+/* ---------- Catálogos completos (artículos, listas de precios) ----------
+   Se lee la estructura de la tabla en vivo (columnas y llave primaria) para copiarla completa
+   sin adivinar columnas. Binarios (imágenes) se omiten. Solo tablas de esta lista. */
+export const TABLAS_CATALOGO = ['Tbl_Articulo', 'Tbl_ListaPrecios', 'TblDet_ListaPrecios']
+const OMITIR_TIPOS = ['image', 'varbinary', 'binary', 'timestamp', 'rowversion', 'geography', 'geometry', 'hierarchyid', 'sql_variant', 'xml']
+const tablaOk = (t) => { if (!TABLAS_CATALOGO.includes(t)) throw new Error(`Tabla no permitida: ${t}`); return t }
+export async function tablaMeta(tabla) {
+  tablaOk(tabla)
+  const columnas = await q(`SELECT COLUMN_NAME AS col, DATA_TYPE AS tipo FROM CSHP.INFORMATION_SCHEMA.COLUMNS
+                            WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = @t ORDER BY ORDINAL_POSITION`, { t: tabla })
+  const pk = await q(`SELECT c.name AS col FROM CSHP.sys.indexes i
+                      JOIN CSHP.sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                      JOIN CSHP.sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                      WHERE i.object_id = OBJECT_ID('CSHP.dbo.' + @t) AND i.is_primary_key = 1 ORDER BY ic.key_ordinal`, { t: tabla })
+  const total = await q(`SELECT COUNT(*) AS n FROM CSHP.dbo.[${tabla}] WITH (NOLOCK)`)
+  return { columnas, pk: pk.map((x) => x.col), total: total[0].n }
+}
+export async function tablaFilas(tabla, columnas, top = null) {
+  tablaOk(tabla)
+  const sel = columnas.filter((c) => !OMITIR_TIPOS.includes(c.tipo)).map((c) =>
+    ['text', 'ntext'].includes(c.tipo) ? `LEFT(CAST([${c.col}] AS nvarchar(max)), 2000) AS [${c.col}]`
+      : ['datetime', 'datetime2', 'smalldatetime', 'date'].includes(c.tipo) ? `CONVERT(varchar(23), [${c.col}], 126) AS [${c.col}]`
+      : `[${c.col}]`).join(', ')
+  return q(`SELECT ${top ? `TOP ${Number(top)} ` : ''}${sel} FROM CSHP.dbo.[${tabla}] WITH (NOLOCK)`)
+}
+
+/* ---------- Precios (TblDet_ListaPrecios: 2.6 M filas = 32 listas x 82 mil SKU, sin llave primaria) ----------
+   Solo se leen precios > 0 y las listas elegidas; columnas angostas (sin JSON). */
+export async function preciosResumen() {
+  return q(`SELECT d.Cod_Lista, MAX(l.Nombre) AS Lista, COUNT(*) AS total, SUM(CASE WHEN d.Precio > 0 THEN 1 ELSE 0 END) AS con_precio
+            FROM CSHP.dbo.TblDet_ListaPrecios d WITH (NOLOCK)
+            LEFT JOIN CSHP.dbo.Tbl_ListaPrecios l WITH (NOLOCK) ON l.Cod_Lista = d.Cod_Lista
+            GROUP BY d.Cod_Lista ORDER BY d.Cod_Lista`)
+}
+export async function precios(listas = []) {
+  const ids = listas.map(Number).filter(Number.isInteger)
+  return q(`SELECT SKU, Cod_Lista, Precio, Cod_Moneda, Factor FROM CSHP.dbo.TblDet_ListaPrecios WITH (NOLOCK)
+            WHERE Precio > 0 ${ids.length ? `AND Cod_Lista IN (${ids.join(',')})` : ''}`)
+}
+
+/* ---------- Diagnóstico de IVA (12 %) en las listas de precios ----------
+   1) Redondez: un precio puesto "a mano" CON IVA suele ser entero (150.00); si la lista está SIN IVA,
+      el entero aparece al multiplicar x 1.12 (133.93 x 1.12 = 150.00).
+   2) Contra lo cobrado: compara el precio de las líneas de llamadas (TblDet_LlamadaServ) con la lista. */
+export async function diagIva() {
+  const redondez = await q(`SELECT d.Cod_Lista, MAX(l.Nombre) AS Lista, COUNT(*) AS precios,
+           CAST(100.0 * SUM(CASE WHEN d.Precio = ROUND(d.Precio, 0) THEN 1 ELSE 0 END) / COUNT(*) AS decimal(5,1)) AS pct_entero_tal_cual,
+           CAST(100.0 * SUM(CASE WHEN ROUND(d.Precio * 1.12, 2) = ROUND(d.Precio * 1.12, 0) THEN 1 ELSE 0 END) / COUNT(*) AS decimal(5,1)) AS pct_entero_x112,
+           CAST(100.0 * SUM(CASE WHEN ROUND(d.Precio / 1.12, 2) = ROUND(d.Precio / 1.12, 0) THEN 1 ELSE 0 END) / COUNT(*) AS decimal(5,1)) AS pct_entero_div112
+    FROM CSHP.dbo.TblDet_ListaPrecios d WITH (NOLOCK)
+    LEFT JOIN CSHP.dbo.Tbl_ListaPrecios l WITH (NOLOCK) ON l.Cod_Lista = d.Cod_Lista
+    WHERE d.Precio > 0 GROUP BY d.Cod_Lista HAVING COUNT(*) > 1000 ORDER BY d.Cod_Lista`)
+  const cobrado = await q(`SELECT TOP 15 x.SKU, x.Precio AS precio_llamada, x.PrecioBase AS preciobase_llamada,
+           s.Precio AS lista_sugerido, m.Precio AS lista_minimo,
+           CAST(x.Precio / NULLIF(s.Precio, 0) AS decimal(6,3)) AS llamada_vs_sugerido
+    FROM (SELECT TOP 3000 SKU, Precio, PrecioBase FROM CSHP.dbo.TblDet_LlamadaServ WITH (NOLOCK)
+          WHERE Precio > 0 AND FechaOp >= DATEADD(DAY, -30, GETDATE())) x
+    JOIN CSHP.dbo.TblDet_ListaPrecios s WITH (NOLOCK) ON s.SKU = x.SKU AND s.Cod_Lista = 2 AND s.Precio > 0
+    LEFT JOIN CSHP.dbo.TblDet_ListaPrecios m WITH (NOLOCK) ON m.SKU = x.SKU AND m.Cod_Lista = 6`)
+  const razones = await q(`SELECT TOP 8 CAST(ROUND(x.Precio / s.Precio, 2) AS decimal(6,2)) AS precio_llamada_div_sugerido, COUNT(*) AS lineas
+    FROM (SELECT TOP 3000 SKU, Precio FROM CSHP.dbo.TblDet_LlamadaServ WITH (NOLOCK)
+          WHERE Precio > 0 AND FechaOp >= DATEADD(DAY, -30, GETDATE())) x
+    JOIN CSHP.dbo.TblDet_ListaPrecios s WITH (NOLOCK) ON s.SKU = x.SKU AND s.Cod_Lista = 2 AND s.Precio > 0
+    GROUP BY CAST(ROUND(x.Precio / s.Precio, 2) AS decimal(6,2)) ORDER BY COUNT(*) DESC`)
+  return { redondez, cobrado, razones }
+}
+
+/** Todas las listas de precios de un SKU (para comparar contra Power BI / cotizador) */
+export async function preciosDeSku(sku) {
+  return q(`SELECT d.Cod_Lista, l.Nombre AS Lista, d.Precio, d.Cod_Moneda, d.Factor
+            FROM CSHP.dbo.TblDet_ListaPrecios d WITH (NOLOCK)
+            LEFT JOIN CSHP.dbo.Tbl_ListaPrecios l WITH (NOLOCK) ON l.Cod_Lista = d.Cod_Lista
+            WHERE d.SKU = @sku ORDER BY d.Cod_Lista`, { sku })
+}
+
+/** Último Costo (5) y Costo Promedio (10) de todos los SKU, para comparar contra el costo de Power BI */
+export async function costosCshp() {
+  return q(`SELECT SKU, Cod_Lista, Precio FROM CSHP.dbo.TblDet_ListaPrecios WITH (NOLOCK) WHERE Cod_Lista IN (5, 10) AND Precio > 0`)
+}
+
+/** Validación: precios crudos de CSHP para unos SKU y conteo por lista (precio > 0) */
+export async function preciosCrudos(skus, listas) {
+  const { lista, params } = enLista(skus, 's')
+  const ids = listas.map(Number).filter(Number.isInteger)
+  return q(`SELECT SKU, Cod_Lista, Precio FROM CSHP.dbo.TblDet_ListaPrecios WITH (NOLOCK)
+            WHERE SKU IN (${lista}) AND Cod_Lista IN (${ids.join(',')}) ORDER BY SKU, Cod_Lista`, params)
+}
+export async function conteoPorLista(listas) {
+  const ids = listas.map(Number).filter(Number.isInteger)
+  return q(`SELECT Cod_Lista, COUNT(*) AS n FROM CSHP.dbo.TblDet_ListaPrecios WITH (NOLOCK)
+            WHERE Precio > 0 AND Cod_Lista IN (${ids.join(',')}) GROUP BY Cod_Lista ORDER BY Cod_Lista`)
 }
