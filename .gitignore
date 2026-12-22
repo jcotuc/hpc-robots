@@ -50,3 +50,4 @@ cotizador/estado-llamadaguia.json
 analisis-garantias/cache/
 analisis-garantias/.analisis.lock
 __pycache__/
+espejo-cshp/precios-cache.json

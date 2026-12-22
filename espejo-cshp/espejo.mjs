@@ -39,7 +39,7 @@ async function registrarCiclo(c) {
   if (!kk) return
   try { await kk.from('espejo_ciclos').insert({ pc: PC, ...c }) } catch {}
 }
-const MODO_SYNC = !['--diagnostico', '--carga-inicial', '--llamada', '--diag-clientes', '--recompletar-clientes'].some(arg)
+const MODO_SYNC = !['--validar-precios', '--comparar-costo', '--precio-sku', '--diag-iva', '--diag-articulos', '--articulos', '--diagnostico', '--carga-inicial', '--llamada', '--diag-clientes', '--recompletar-clientes'].some(arg)
 const mon = crearMonitor('espejo', { intervaloSeg: 300, activo: MODO_SYNC && process.env.AMBIENTE === 'prod' })
 
 // ---------- bitácora ----------
@@ -100,10 +100,13 @@ async function guardar({ llamadas = [], log: lg = [] }) {
   await subir('cshp_llamadas_log', G, 'num_documento,idx')
   return { llamadas: L.length, log: G.length }
 }
-async function porDocumentos(docs) {
+// claves = filas con Cod_Empresa, Cod_Tipo, Num_Documento (llave primaria de CSHP: búsqueda directa, sin recorrer tablas)
+const LOTE_CLAVES = 200   // 3 parámetros por llamada: 600 por consulta (SQL Server acepta ~2100)
+async function porDocumentos(claves) {
   let n = { llamadas: 0, log: 0 }
-  for (const t of trozos([...new Set(docs)], LOTE_CSHP)) {
-    const r = await guardar(await cshp.llamadasPorDocumento(t))
+  const u = unicos(claves, (c) => `${c.Cod_Empresa}|${c.Cod_Tipo}|${c.Num_Documento}`)
+  for (const t of trozos(u, LOTE_CLAVES)) {
+    const r = await guardar(await cshp.llamadasPorClave(t))
     n = { llamadas: n.llamadas + r.llamadas, log: n.log + r.log }
   }
   return n
@@ -160,8 +163,7 @@ async function cargaInicial() {
   const c = await subirCatalogos(); log(`Catálogos: ${c.status} status, ${c.centros} centros`)
   if (!cursor) {
     const viejas = await cshp.abiertasAntesDe(desde)
-    const docs = viejas.map((x) => x.Num_Documento)
-    const n = await porDocumentos(docs)
+    const n = await porDocumentos(viejas)
     log(`Abiertas anteriores a ${desde.slice(0, 10)}: ${n.llamadas} llamadas, ${n.log} movimientos`)
     cursor = desde; guardarProg(cursor)
   }
@@ -235,10 +237,160 @@ async function recompletarClientes() {
   log(`--- Recompletar terminado: ${hechas} llamadas`)
 }
 
+// ---------- Catálogos completos: Tbl_Articulo, Tbl_ListaPrecios, TblDet_ListaPrecios ----------
+// clave = llave primaria de CSHP; algunas columnas útiles aparte (si existen); el resto tal cual en datos (jsonb)
+const CATALOGOS = [
+  { cshp: 'Tbl_Articulo',     supa: 'cshp_articulos',      extra: ['sku', 'nombre'],      llave: ['SKU'] },
+  { cshp: 'Tbl_ListaPrecios', supa: 'cshp_listas_precios', extra: ['cod_lista', 'nombre'], llave: ['Cod_Lista'] },   // CSHP no tiene PK: se fija aquí
+]
+// Precios: TblDet_ListaPrecios va aparte (2.6 M filas): solo precio > 0, listas de PRECIOS_LISTAS (.env, vacío = todas)
+// y solo se suben los que cambiaron contra la copia local precios-cache.json (la primera vez sube todo)
+const PRECIOS_LISTAS = String(process.env.PRECIOS_LISTAS || '').split(',').map((x) => x.trim()).filter(Boolean)
+async function subirPrecios() {
+  const filas = await cshp.precios(PRECIOS_LISTAS)
+  const CACHE = 'precios-cache.json'
+  const antes = existsSync(CACHE) ? new Map(Object.entries(JSON.parse(readFileSync(CACHE, 'utf8')))) : new Map()
+  const ahora = new Map()
+  const cambios = []
+  for (const r of filas) {
+    const clave = `${r.Cod_Lista}|${String(r.SKU).trim()}`
+    const firma = `${Number(r.Precio)}|${r.Cod_Moneda ?? ''}|${r.Factor ?? ''}`
+    ahora.set(clave, firma)
+    if (antes.get(clave) !== firma) cambios.push({ clave, cod_lista: Number(r.Cod_Lista), sku: String(r.SKU).trim(), precio: Number(r.Precio),
+      cod_moneda: txt(r.Cod_Moneda), factor: r.Factor == null ? null : Number(r.Factor), sincronizado: new Date().toISOString() })
+  }
+  const quitar = [...antes.keys()].filter((k) => !ahora.has(k))   // precio pasó a 0 o se quitó de la lista
+  await subir('cshp_listas_precios_det', cambios, 'clave')
+  for (const t of trozos(quitar, 300)) await sb.from('cshp_listas_precios_det').delete().in('clave', t)
+  writeFileSync(CACHE, JSON.stringify(Object.fromEntries(ahora)))
+  log(`Precios: ${ahora.size} vigentes (listas ${PRECIOS_LISTAS.join(',') || 'todas'}) · ${cambios.length} nuevos/cambiados · ${quitar.length} quitados`)
+}
+const campo = (r, nombre) => { const k = Object.keys(r).find((x) => x.toLowerCase() === nombre); return k ? r[k] : null }
+async function subirCatalogo(c) {
+  const meta = await cshp.tablaMeta(c.cshp)
+  const pk = c.llave || (meta.pk.length ? meta.pk : meta.columnas.slice(0, 1).map((x) => x.col))
+  const filas = await cshp.tablaFilas(c.cshp, meta.columnas)
+  const L = unicos(filas.map((r) => {
+    const f = { clave: pk.map((k) => String(r[k] ?? '').trim()).join('|'), datos: r, sincronizado: new Date().toISOString() }
+    for (const e of c.extra) { const v = campo(r, e); f[e] = e === 'precio' ? (v == null ? null : Number(v)) : txt(v) }
+    return f
+  }), (x) => x.clave)
+  await subir(c.supa, L, 'clave')
+  log(`${c.cshp}: ${L.length} copiados a ${c.supa} (llave ${pk.join('+')})`)
+  return L.length
+}
+async function subirArticulos() { for (const c of CATALOGOS) await subirCatalogo(c); await subirPrecios() }
+
+// Compara un SKU: listas de CSHP vs la tabla cotizador (Power BI, precios CON IVA) en ConsumosCS
+async function precioSku(sku) {
+  sku = String(sku || '').trim()
+  if (!sku) return log('Uso: --precio-sku 15679')
+  const listas = (await cshp.preciosDeSku(sku)).filter((r) => Number(r.Precio) > 0)
+  // cotizador: se busca la columna del SKU sin adivinar el nombre
+  const m = await sb.from('cotizador').select('*').limit(1)
+  if (m.error) return log('cotizador: ' + m.error.message)
+  const cols = Object.keys(m.data[0] || {})
+  const colSku = cols.find((c) => /^sku$/i.test(c)) || cols.find((c) => /sku|codigo|cod_art|articulo/i.test(c))
+  const { data: cot } = colSku ? await sb.from('cotizador').select('*').eq(colSku, sku) : { data: [] }
+  console.log(`\n=== CSHP · SKU ${sku}: listas con precio ===`)
+  console.table(listas.map((r) => ({ lista: `${r.Cod_Lista} ${r.Lista}`, precio: Number(r.Precio), 'x 1.12': +(Number(r.Precio) * 1.12).toFixed(2), '÷ 1.12': +(Number(r.Precio) / 1.12).toFixed(2) })))
+  console.log(`\n=== Power BI (tabla cotizador, columna ${colSku || '?'}) ===`)
+  if (!cot?.length) return log(`SKU ${sku} no está en cotizador`)
+  console.table(cot)
+  // cruce: qué valor numérico del cotizador coincide con qué lista (tal cual, x1.12 o ÷1.12)
+  const cerca = (a, b) => Math.abs(a - b) <= Math.max(0.02, b * 0.001)
+  const hallazgos = []
+  for (const [col, v] of Object.entries(cot[0])) {
+    const n = Number(v); if (!Number.isFinite(n) || n <= 0 || typeof v === 'boolean' || col === colSku) continue
+    for (const r of listas) {
+      const p = Number(r.Precio)
+      if (cerca(n, p)) hallazgos.push({ cotizador: `${col} = ${n}`, cshp: `${r.Cod_Lista} ${r.Lista} = ${p}`, relacion: 'IGUAL (la lista trae IVA)' })
+      else if (cerca(n, p * 1.12)) hallazgos.push({ cotizador: `${col} = ${n}`, cshp: `${r.Cod_Lista} ${r.Lista} = ${p}`, relacion: 'cotizador = lista x 1.12 (la lista está SIN IVA)' })
+      else if (cerca(n * 1.12, p)) hallazgos.push({ cotizador: `${col} = ${n}`, cshp: `${r.Cod_Lista} ${r.Lista} = ${p}`, relacion: 'lista = cotizador x 1.12' })
+    }
+  }
+  console.log('\n=== Coincidencias ==='); hallazgos.length ? console.table(hallazgos) : log('Ningún valor del cotizador coincide con una lista (ni tal cual ni con IVA)')
+}
+
+// Costo de Power BI (cotizador.costo, con IVA?) vs Último Costo (5) y Costo Promedio (10) de CSHP, en TODOS los SKU
+async function compararCosto() {
+  log('Comparando costo de Power BI vs CSHP (no escribe nada)')
+  const cot = (await todos('cotizador', 'sku, costo')).filter((r) => Number(r.costo) > 0)
+  const cs = await cshp.costosCshp()
+  const lista = { 5: new Map(), 10: new Map() }
+  for (const r of cs) lista[r.Cod_Lista].set(String(r.SKU).trim(), Number(r.Precio))
+  const cerca = (a, b, tol = 0.005) => Math.abs(a - b) <= Math.max(0.02, b * tol)
+  const res = []
+  for (const [cod, nombre] of [[5, 'Ultimo Costo'], [10, 'Costo Promedio Actual']]) {
+    let n = 0, igual = 0, x112 = 0; const razones = []
+    for (const r of cot) {
+      const v = lista[cod].get(String(r.sku).trim()); if (!v) continue
+      const c = Number(r.costo); n++
+      if (cerca(c, v)) igual++; else if (cerca(c, v * 1.12)) x112++
+      razones.push(c / v)
+    }
+    razones.sort((a, b) => a - b)
+    const mediana = razones.length ? razones[Math.floor(razones.length / 2)] : null
+    res.push({ lista: `${cod} ${nombre}`, skus_comparados: n, 'igual (±0.5%)': `${((igual * 100) / Math.max(1, n)).toFixed(1)} %`,
+      'x 1.12 (±0.5%)': `${((x112 * 100) / Math.max(1, n)).toFixed(1)} %`, 'mediana costo_BI ÷ lista': mediana?.toFixed(4) })
+  }
+  console.table(res)
+  const sku = '15679', c = cot.find((r) => String(r.sku) === sku)
+  if (c) console.log(`SKU ${sku}: BI costo ${c.costo} · Último Costo ${lista[5].get(sku)} (x1.12 = ${(lista[5].get(sku) * 1.12).toFixed(2)}) · Costo Promedio ${lista[10].get(sku)} (x1.12 = ${(lista[10].get(sku) * 1.12).toFixed(2)})`)
+}
+
+// Validación de precios: CSHP (crudo) vs Supabase, x1.12, y conteos por lista (detecta faltantes o duplicados)
+async function validarPrecios(lista) {
+  const skus = String(lista || '13472,15679').split(',').map((x) => x.trim()).filter(Boolean)
+  const L = PRECIOS_LISTAS.length ? PRECIOS_LISTAS : ['2', '3', '5', '6', '31']
+  const crudos = await cshp.preciosCrudos(skus, L)
+  const { data: supa, error } = await sb.from('cshp_listas_precios_det').select('clave, cod_lista, sku, precio').in('sku', skus)
+  if (error) return log('Supabase: ' + error.message)
+  const m = new Map((supa || []).map((r) => [`${r.cod_lista}|${r.sku}`, Number(r.precio)]))
+  console.log('\n=== Por SKU: CSHP crudo vs Supabase ===')
+  console.table(crudos.map((r) => { const k = `${r.Cod_Lista}|${String(r.SKU).trim()}`, c = Number(r.Precio), s = m.get(k)
+    return { sku: r.SKU, lista: r.Cod_Lista, cshp_crudo: c, supabase: s ?? '(falta)', igual: s != null && Math.abs(s - c) < 0.0001 ? 'SI' : 'NO', 'crudo x 1.12': +(c * 1.12).toFixed(2) } }))
+  console.log('\n=== Conteo por lista (precio > 0): CSHP vs Supabase ===')
+  const filas = []
+  for (const r of await cshp.conteoPorLista(L)) {
+    const { count } = await sb.from('cshp_listas_precios_det').select('clave', { count: 'exact', head: true }).eq('cod_lista', r.Cod_Lista)
+    filas.push({ lista: r.Cod_Lista, cshp: r.n, supabase: count, ok: r.n === count ? 'SI' : 'NO' })
+  }
+  console.table(filas)
+  log('La llave de cshp_listas_precios_det es clave = "Cod_Lista|SKU" (primary key): no puede haber duplicados; si supabase = cshp, cuadra exacto.')
+}
+
+async function diagIva() {
+  log('Diagnóstico de IVA en listas de precios (no escribe nada)')
+  const { redondez, cobrado, razones } = await cshp.diagIva()
+  console.log('\n1) Redondez por lista: si "tal cual" es alto → la lista YA TRAE IVA; si "x1.12" es alto → está SIN IVA')
+  console.table(redondez)
+  console.log('\n2) Precio cobrado en llamadas (últimos 30 días) ÷ lista Sugerido: ~1.00 = mismo precio · ~1.12 = la lista está sin IVA y se cobró con IVA')
+  console.table(razones)
+  console.log('\nMuestra:'); console.table(cobrado)
+}
+
+async function diagArticulos() {
+  log('Diagnóstico de catálogos (no escribe nada)')
+  for (const c of CATALOGOS) {
+    const meta = await cshp.tablaMeta(c.cshp)
+    console.log(`\n=== ${c.cshp} → ${c.supa} ===`); console.table(meta.columnas)
+    log(`${c.cshp}: llave ${meta.pk.join(', ') || '(sin PK)'} · ${meta.total} filas · columnas aparte: ${c.extra.map((e) => (meta.columnas.some((x) => x.col.toLowerCase() === e) ? e : e + ' (NO EXISTE)')).join(', ')}`)
+    console.table(await cshp.tablaFilas(c.cshp, meta.columnas, 3))
+    const { error } = await sb.from(c.supa).select('clave').limit(1)
+    log(error ? `Supabase: falta la tabla ${c.supa} (sql\\05_articulos.sql)` : `Supabase: ${c.supa} OK`)
+  }
+  console.log('\n=== TblDet_ListaPrecios por lista (solo se copian precios > 0) ===')
+  const res = await cshp.preciosResumen(); console.table(res)
+  const total = res.reduce((a, r) => a + (PRECIOS_LISTAS.length && !PRECIOS_LISTAS.includes(String(r.Cod_Lista)) ? 0 : r.con_precio), 0)
+  log(`Se copiarían ${total} precios (PRECIOS_LISTAS=${PRECIOS_LISTAS.join(',') || 'todas'})`)
+}
+
 async function unaLlamada(texto) {
-  const docs = await cshp.buscarLlamadas([texto.trim().toUpperCase()])
-  if (!docs.length) return log(`${texto}: no existe en CSHP`)
-  const n = await porDocumentos(docs)
+  const claves = await cshp.buscarLlamadas([texto.trim().toUpperCase()])
+  if (!claves.length) return log(`${texto}: no existe en CSHP`)
+  const docs = claves.map((x) => x.Num_Documento)
+  const n = await porDocumentos(claves)
   const { data } = await sb.from('cshp_llamadas').select('num_documento, doc_sap, cod_centro, cod_status, articulo, fecha, fecha_cierre').in('num_documento', docs)
   console.table(data); log(`${texto}: actualizada (${n.log} movimientos)`)
 }
@@ -248,8 +400,9 @@ async function atenderRefrescos() {
   const { data, error } = await sb.from('cshp_refrescar').select('id, llamada').is('atendido', null).order('creado').limit(20)
   if (error || !data?.length) return 0
   const textos = [...new Set(data.map((x) => String(x.llamada).trim().toUpperCase()).filter(Boolean))]
-  const docs = await cshp.buscarLlamadas(textos)
-  if (docs.length) await porDocumentos(docs)
+  const claves = await cshp.buscarLlamadas(textos)
+  const docs = claves.map((x) => x.Num_Documento)
+  if (claves.length) await porDocumentos(claves)
   const encontrados = new Set(docs)
   const { data: filas } = docs.length ? await sb.from('cshp_llamadas').select('num_documento, doc_sap').in('num_documento', docs) : { data: [] }
   const existe = (t) => encontrados.has(t) || (filas || []).some((f) => f.doc_sap === t)
@@ -313,9 +466,10 @@ async function sincronizar() {
           if (lentos >= 3) { await estadoSync({ error: `Pausado por lentitud de CSHP (${ms} ms)`, ms_ultimo: ms }); mon.error(`CSHP lento (${ms} ms): Espejo en pausa`); local.intervalo = intervalo; writeFileSync('estado.json', JSON.stringify(local)); break }
         } else { lentos = 0; if (intervalo > SYNC_SEG) intervalo = Math.max(SYNC_SEG, Math.floor(intervalo / 2)) }
         local.intervalo = intervalo
-        const docs = [...cambios.map((x) => x.Num_Documento), ...nuevas.map((x) => x.Num_Documento)]
+        const docs = [...cambios, ...nuevas]
         if (docs.length) {
-          paso = 'traer llamadas'; const n = await porDocumentos(docs)
+          paso = 'traer llamadas'; const t1 = Date.now(); const n = await porDocumentos(docs)
+          if (Date.now() - t1 > 5000) log(`  (traer ${docs.length} llamadas tardó ${Date.now() - t1} ms)`)
           total += n.llamadas
           const maxF = cambios.reduce((m, x) => (x.Fecha > m ? x.Fecha : m), marca)
           if (maxF > marca) marca = maxF
@@ -337,6 +491,12 @@ async function sincronizar() {
           }
           local.barrido = Date.now(); writeFileSync('estado.json', JSON.stringify(local))
           log(`Barrido de abiertas: ${ab.length} revisadas, ${cambiadas} con cambios`)
+        }
+        // artículos: 1 vez cada ARTICULOS_HORAS (catálogo, cambia poco). Si falla no detiene la sincronización
+        if (lentos === 0 && new Date().getHours() < 8 && (!local.articulos || Date.now() - local.articulos > 20 * 3600e3)) {   // 1 vez al día, temprano (6-8 h)
+          paso = 'artículos'
+          try { await subirArticulos(); local.articulos = Date.now(); writeFileSync('estado.json', JSON.stringify(local)) }
+          catch (e) { log(`AVISO catálogos: ${String(e?.message || e).split('\n')[0]}`); local.articulos = Date.now() - 19 * 3600e3 }
         }
         if (!local.catalogos || Date.now() - local.catalogos > 3600e3) {
           await subirCatalogos(); local.catalogos = Date.now(); writeFileSync('estado.json', JSON.stringify(local))
@@ -380,6 +540,12 @@ try {
   else if (arg('--carga-inicial')) await cargaInicial()
   else if (arg('--llamada')) await unaLlamada(valor('--llamada') || '')
   else if (arg('--diag-clientes')) await diagClientes()
+  else if (arg('--diag-articulos')) await diagArticulos()
+  else if (arg('--diag-iva')) await diagIva()
+  else if (arg('--precio-sku')) await precioSku(valor('--precio-sku'))
+  else if (arg('--comparar-costo')) await compararCosto()
+  else if (arg('--validar-precios')) await validarPrecios(valor('--validar-precios'))
+  else if (arg('--articulos')) await subirArticulos()
   else if (arg('--recompletar-clientes')) await recompletarClientes()
   else await sincronizar()
 } catch (e) {

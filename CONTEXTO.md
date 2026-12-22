@@ -143,6 +143,8 @@ Eje central del ecosistema: lógica de negocio, reglas, centros, robots, fuentes
 - Contramedidas (2-dic-2026, tras caída del taller el 1-dic ~11:00, causa sin confirmar): MAXDOP 1, DEADLOCK_PRIORITY LOW, LOCK_TIMEOUT 3 s, NOLOCK, timeout 30 s, freno (>5 s duplica intervalo; 3 seguidas = pausa), horario 6–21, carga inicial bloqueada 6–20 h, SYNC_SEG=300, barrido 30 días.
 - Pausar: archivo `hpc-robots\.pausa-espejo`, `cshp_sync_estado.pausado` (ConsumosCS) o `espejo_control.pausado` (kkzo, botón ⏸ del dungeon; reanudar solo por SQL).
 - `cod_cliente` = `Cod_Socio` de CSHP (código comercial/socio SAP: HPC, HPT, HPCN, HPTV, HPR…), coincide 100 % con `clientedescuento` (la app de Llamadas lo usa para el precio cliente de canjes). `cod_cliente_cs` = HPCS interno de CSHP; `cod_socio` = valor original. Diagnóstico: `--diag-clientes`; recompletar: `--recompletar-clientes --forzar`.
+- Catálogos (1 vez al día, 6–8 h): `Tbl_Articulo`→`cshp_articulos`, `Tbl_ListaPrecios`→`cshp_listas_precios`, `TblDet_ListaPrecios`→`cshp_listas_precios_det` (clave `Cod_Lista|SKU`, solo precio>0, listas de `PRECIOS_LISTAS`=2,3,5,6,31, sube solo cambios vs `precios-cache.json`).
+- IVA (validado 22-dic-2026, `--validar-precios`): `precio` = valor de CSHP **SIN IVA**; la pantalla de CSHP muestra crudo × 1.12 (13472 lista 5: 15.3578 × 1.12 = 17.20). Vista `cshp_precios`: `precio_*` y `ultimo_costo` CON IVA; `*_sin_iva` sin IVA. Lista 5 = Último Costo (sensible).
 - Monitor en vivo: cada ciclo → `espejo_ciclos` (kkzo, `monitor/12_espejo_monitor.sql`); el dungeon (nivel Común, sala `espejo`) grafica ms por ciclo (verde <3 s, ámbar <5 s, rojo freno/error) y la tarjeta muestra promedio/máx/frenos.
 
 ## Mover robots de PC: `instalar-pc.ps1` (raíz del repo)
